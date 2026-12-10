@@ -5,6 +5,17 @@ import math
 import numpy as np
 
 
+def reviewed_axis(line, runs):
+    a, b = line.coords
+    along = 0 if a[1] == b[1] else 1
+    normal = a[1-along]
+    lo, hi = sorted((a[along], b[along]))
+    if normal == b[1-along] and any(abs(normal-n) < 1e-6 and start <= lo and hi <= end
+                                    for n, start, end in runs[along]):
+        return along
+    return None
+
+
 def audit_room_boundaries(rgb, review, lines, segments, areas, report):
     ink = rgb.max(axis=2)
     runs = [list(review["horizontal"]), list(review["vertical"])]
@@ -19,13 +30,26 @@ def audit_room_boundaries(rgb, review, lines, segments, areas, report):
     for bindings in report["bindings"].values():
         for binding in bindings:
             holes.setdefault(binding["wall_uuid"], []).append(binding["source"])
+    # From each shared endpoint record how far the reviewed wall continues before a cut.
+    continuations = {}
+    scale = report["pixel_to_world"]["scale"]
+    for segment, line in zip(segments, lines):
+        along = reviewed_axis(line, runs)
+        if along is None:
+            continue
+        cuts = [sorted(p[along] for p in hole.get("clear_span", hole["span"]))
+                for hole in holes.get(segment["uuid"], [])]
+        low, high = sorted(line.coords, key=lambda p: p[along])
+        width = segment["thickness"] / scale
+        continuations[low, along, width, 1] = min((a for a, _ in cuts), default=high[along])
+        continuations[high, along, width, -1] = max((b for _, b in cuts), default=low[along])
     evidence = {}
     by_cycle_edge = {}
     for segment, line in zip(segments, lines):
         uid = segment["uuid"]
         by_cycle_edge[frozenset((segment["start"], segment["end"]))] = uid
-        evidence[uid] = check_wall(line, segment["thickness"] / report["pixel_to_world"]["scale"],
-                                   ink, runs, holes.get(uid, []))
+        evidence[uid] = check_wall(line, segment["thickness"] / scale, ink, runs, holes.get(uid, []),
+                                   continuations)
 
     report["wall_boundary_checks"] = evidence
     for room, area in zip(report["rooms"], areas):
@@ -60,14 +84,14 @@ def door_with_crossing_stroke(raster, normal, thickness, first, last):
     return False
 
 
-def check_wall(line, thickness, ink, runs, holes):
+def check_wall(line, thickness, ink, runs, holes, continuations=None):
     a, b = line.coords
-    along = 0 if a[1] == b[1] else 1
-    normal = a[1-along]
-    lo, hi = sorted((a[along], b[along]))
-    if (normal != b[1-along] or not any(abs(normal-n) < 1e-6 and start <= lo and hi <= end
-                                         for n, start, end in runs[along])):
+    along = reviewed_axis(line, runs)
+    if along is None:
         return [{"span": [a, b], "reason": "unreviewed_axis"}]
+    normal = a[1-along]
+    low, high = sorted((a, b), key=lambda p: p[along])
+    lo, hi = low[along], high[along]
     raster = ink.T if along else ink
     first_station, last_station = math.ceil(lo), math.floor(hi)
     radius = max(.5, thickness / 4)
@@ -79,15 +103,17 @@ def check_wall(line, thickness, ink, runs, holes):
     # A thin annotation or parallel outlines around a white void cannot attest to a solid wall.
     core = raster[top:bottom+1, stations].max(axis=0)
     reach = math.ceil(thickness * 1.5)
-    flanks = (raster[max(0, top-reach):top, stations], raster[bottom+1:bottom+1+reach, stations])
-    if any(not len(flank) for flank in flanks):
+    upper = raster[max(0, top-reach):top]
+    lower = raster[bottom+1:bottom+1+reach]
+    if not len(upper) or not len(lower):
         return [{"span": [a, b], "reason": "insufficient_raster"}]
-    visible = np.minimum(flanks[0].max(axis=0), flanks[1].max(axis=0)) > core.astype(float) + 35
+    visible = np.minimum(upper[:, stations].max(axis=0), lower[:, stations].max(axis=0)) > core.astype(float) + 35
     # Look for both lighter faces in the same local neighbourhood at a junction.
     # The dark core itself must still be continuous at every solid station.
     visible = np.lib.stride_tricks.sliding_window_view(
         np.pad(visible, reach), 2*reach+1).any(axis=1)
     supported = (core < 160) & visible
+    solid = core < 160
     axis = raster[math.floor(normal):math.ceil(normal)+1].mean(axis=0)
     gaps = []
     for opening in holes:
@@ -102,7 +128,30 @@ def check_wall(line, thickness, ink, runs, holes):
         if not verified:
             gaps.append({"span": clear, "reason": "unverified_opening"})
         # A hole has its own check above. Only the remaining stations represent solid wall.
-        supported[(stations >= first) & (stations <= last)] = True
+        inside = (stations >= first) & (stations <= last)
+        supported[inside] = True
+        solid[inside] = False
+    # At a graph junction a jamb may hide one face until just beyond the segment.
+    # Follow the same solid core in both directions. Never cross a cut or a light pixel.
+    for end, step in ((low, -1), (high, 1)):
+        limit = (continuations or {}).get((end, along, thickness, step))
+        if limit is None:
+            continue
+        indices = np.arange(min(reach, len(stations)))
+        if step > 0:
+            indices = len(stations) - 1 - indices
+        start = stations[indices[0]]
+        for distance in range(1, reach+1):
+            t = start + step*distance
+            if not 0 <= t < raster.shape[1] or step*(limit-t) <= 0:
+                break
+            center = raster[top:bottom+1, t].max()
+            if center >= 160:
+                break
+            if min(upper[:, t].max(), lower[:, t].max()) > float(center) + 35:
+                nearby = indices[:reach-distance+1]
+                supported[nearby] |= np.logical_and.accumulate(solid[nearby])
+                break
     missing = stations[~supported]
     if len(missing):
         for group in np.split(missing, np.flatnonzero(np.diff(missing) > 1)+1):

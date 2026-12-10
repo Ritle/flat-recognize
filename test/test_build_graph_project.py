@@ -11,7 +11,7 @@ from shapely.geometry import LineString, Point
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from build_graph_project import build_graph_project, opening_binding
-from graph_boundary_evidence import check_wall
+from graph_boundary_evidence import audit_room_boundaries, check_wall
 from graph_export_geometry import merge_straight_chains, regularize_opening_carriers
 from validate_recognition import validate_recognition
 
@@ -190,6 +190,42 @@ class GraphExportTest(unittest.TestCase):
             self.assertTrue(gaps())
             ink[22, 50] = 245
             ink[22, 31:51] = 40
+            self.assertTrue(gaps())
+
+    def test_short_wall_at_junction_requires_an_unbroken_reviewed_continuation(self):
+        for vertical in (False, True):
+            def point(x, y):
+                return (y, x) if vertical else (x, y)
+
+            rgb = np.full((80, 80, 3), 250, np.uint8)
+            rgb[17:24, 10:43] = 50
+            rgb[4:21, 37:44] = 50  # Perpendicular branch hides the upper face at the junction.
+            runs = [[20, 10, 40], [20, 40, 42]]
+            branch = [[40, 4, 20]]
+            review = dict(horizontal=branch if vertical else runs, vertical=runs if vertical else branch)
+            lines = [LineString([point(10,20), point(40,20)]), LineString([point(42,20), point(40,20)]),
+                     LineString([point(40,20), point(40,4)])]
+            segments = [dict(uuid=uid, start=a, end=b, thickness=6) for uid, a, b in
+                        [("long", 0, 1), ("short", 2, 1), ("branch", 1, 3)]]
+            report = dict(pixel_to_world={"scale": 1}, bindings={}, rooms=[])
+
+            def gaps():
+                audit_room_boundaries(rgb.transpose(1,0,2) if vertical else rgb,
+                                      review, lines, segments, [], report)
+                return report["wall_boundary_checks"]["short"]
+
+            self.assertFalse(gaps())
+            rgb[20, 38] = 250
+            self.assertTrue(gaps())
+            rgb[20, 38] = 50
+            rgb[20, 41] = 250
+            self.assertEqual(gaps()[0]["span"], [list(point(41,20)), list(point(42,20))])
+            rgb[20, 41] = 50
+            hole = dict(span=[point(34.5,20), point(37.5,20)])
+            report["bindings"] = {"doors": [dict(wall_uuid="long", source=hole)]}
+            self.assertTrue(gaps())
+            report["bindings"] = {}
+            runs.pop(0)
             self.assertTrue(gaps())
 
     def test_offset_junction_keeps_faces_and_openings_on_their_own_runs(self):
