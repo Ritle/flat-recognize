@@ -228,6 +228,58 @@ class GraphExportTest(unittest.TestCase):
             runs.pop(0)
             self.assertTrue(gaps())
 
+    def test_window_jamb_at_corner_needs_a_solid_perpendicular_wall(self):
+        ink = np.full((80, 80), 250, np.uint8)
+        ink[27:34, 20:71] = 50
+        ink[5:34, 17:24] = 50
+        ink[27:34, 24:50] = 250
+        for turns in range(4):
+            def rotate(x, y):
+                for _ in range(turns):
+                    x, y = y, 79-x
+                return (x, y)
+
+            end = rotate(20, 30)
+            host = LineString([rotate(70, 30), end])
+            branch = LineString([end, rotate(20, 5)])
+            review = {"horizontal": [], "vertical": []}
+            for line in (host, branch):
+                a, b = line.coords
+                dim = 0 if a[1] == b[1] else 1
+                review[("horizontal", "vertical")[dim]].append(
+                    [a[1-dim], *sorted((a[dim], b[dim]))])
+            segments = [dict(uuid="host", start=0, end=1, thickness=6),
+                        dict(uuid="branch", start=1, end=2, thickness=6)]
+            opening = dict(span=[rotate(23.5,30), rotate(49.5,30)], measured_jambs=True)
+            bindings = {"windows": [dict(wall_uuid="host", source=opening)]}
+            report = dict(pixel_to_world={"scale": 1}, bindings=bindings, rooms=[])
+
+            def gaps(source):
+                rgb = np.repeat(np.rot90(source, turns)[:, :, None], 3, axis=2)
+                audit_room_boundaries(rgb, review, [host, branch], segments, [], report)
+                return report["wall_boundary_checks"]["host"]
+
+            with self.subTest(turns=turns):
+                self.assertFalse(gaps(ink))
+                broken = ink.copy()
+                broken[30, 21] = 250
+                self.assertTrue(gaps(broken))
+                broken = ink.copy()
+                broken[27, 19] = 250
+                self.assertTrue(gaps(broken))
+                hidden_faces = ink.copy()
+                hidden_faces[26, 10:30] = 50
+                self.assertTrue(gaps(hidden_faces))
+                bindings["doors"] = [dict(wall_uuid="branch", source=dict(
+                    span=[rotate(20,26.5), rotate(20,28.5)]))]
+                self.assertTrue(gaps(ink))
+                del bindings["doors"]
+                opening["measured_jambs"] = False
+                self.assertTrue(any(g["reason"] == "wall_band_unverified" for g in gaps(ink)))
+                opening["measured_jambs"] = True
+                review["vertical" if turns % 2 == 0 else "horizontal"] = []
+                self.assertTrue(gaps(ink))
+
     def test_offset_junction_keeps_faces_and_openings_on_their_own_runs(self):
         for vertical in (False, True):
             def pt(x, y):

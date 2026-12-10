@@ -84,6 +84,35 @@ def door_with_crossing_stroke(raster, normal, thickness, first, last):
     return False
 
 
+def solid_corner_jamb(raster, end, along, thickness, jamb_station, continuations):
+    """Trace the solid jamb into a reviewed perpendicular wall past the corner."""
+    center, normal = end[along], end[1-along]
+    radius = thickness / 4
+    left = min(math.ceil(center-radius), jamb_station)
+    right = max(math.floor(center+radius), jamb_station)
+    if not 0 < left < right < raster.shape[1]-1:
+        return False
+    reach = math.ceil(thickness)
+    for step in (-1, 1):
+        limit = continuations.get((end, 1-along, thickness, step))
+        if limit is None:
+            continue
+        # Inspect a section beyond the host wall's face, still within the solid
+        # part of the perpendicular segment and before its nearest opening.
+        witness = math.floor(normal-thickness/2)-1 if step < 0 else math.ceil(normal+thickness/2)+1
+        if step*(limit-witness) <= 0 or not 0 <= witness < raster.shape[0]:
+            continue
+        first = min(witness, math.floor(normal))
+        last = max(witness, math.ceil(normal))
+        if raster[first:last+1, left:right+1].max() >= 160:
+            continue
+        profile = raster[witness]
+        flank = min(profile[max(0,left-reach):left].max(), profile[right+1:right+1+reach].max())
+        if flank > float(profile[left:right+1].max()) + 35:
+            return True
+    return False
+
+
 def check_wall(line, thickness, ink, runs, holes, continuations=None):
     a, b = line.coords
     along = reviewed_axis(line, runs)
@@ -116,6 +145,7 @@ def check_wall(line, thickness, ink, runs, holes, continuations=None):
     solid = core < 160
     axis = raster[math.floor(normal):math.ceil(normal)+1].mean(axis=0)
     gaps = []
+    corner_jambs = []
     for opening in holes:
         clear = opening.get("clear_span", opening["span"])
         left, right = sorted(p[along] for p in clear)
@@ -127,10 +157,19 @@ def check_wall(line, thickness, ink, runs, holes, continuations=None):
                              and door_with_crossing_stroke(raster, normal, thickness, first, last))))
         if not verified:
             gaps.append({"span": clear, "reason": "unverified_opening"})
+        elif continuations:
+            if 0 < left-lo <= thickness:
+                corner_jambs.append((low, first-1, stations < first))
+            if 0 < hi-right <= thickness:
+                corner_jambs.append((high, last+1, stations > last))
         # A hole has its own check above. Only the remaining stations represent solid wall.
         inside = (stations >= first) & (stations <= last)
         supported[inside] = True
         solid[inside] = False
+    for end, jamb, side in corner_jambs:
+        if (not supported[side].all() and solid[side].all()
+                and solid_corner_jamb(raster, end, along, thickness, jamb, continuations)):
+            supported[side] = True
     # At a graph junction a jamb may hide one face until just beyond the segment.
     # Follow the same solid core in both directions. Never cross a cut or a light pixel.
     for end, step in ((low, -1), (high, 1)):
