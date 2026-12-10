@@ -31,6 +31,19 @@ class ReviewDecisionsTest(unittest.TestCase):
         self.assertEqual(questions[0]["center"], [44, 30])
         self.assertEqual(questions[0]["image_size"], [100, 80])
 
+    def test_existing_answer_can_restore_matching_dimension_tick(self):
+        question = make_review_questions(self.classified, self.quality, "a" * 64)[0]
+        tick = self.classified["windows"].pop()
+        tick["reject_reason"] = ["dimension_endpoint"]
+        self.classified["rejected_openings"].append(tick)
+        payload = {"version": 1, "image_sha256": "a" * 64, "answers": []}
+        self.assertFalse(apply_review_decisions(self.classified, payload, "a" * 64)["windows"])
+        payload["answers"].append({"opening_id": 2, "fingerprint": question["fingerprint"], "choice": "window"})
+        result = apply_review_decisions(self.classified, payload, "a" * 64)
+        self.assertEqual([w["id"] for w in result["windows"]], [2])
+        self.assertTrue(result["windows"][0]["classification"]["user_confirmed"])
+        self.assertFalse(result["rejected_openings"])
+
     def test_export_overhang_question_uses_opening_id(self):
         quality = {"issues": [{"code": "opening_exceeds_segment", "severity": "error",
                                "element_uuid": "exported-window", "opening_kind": "windows",

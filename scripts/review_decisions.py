@@ -143,7 +143,10 @@ def apply_review_decisions(classified, decisions, source_sha256):
     data = copy.deepcopy(classified)
     topology_only = data.get("topology_only_openings", [])
     unconfirmed = data.get("unconfirmed_openings", [])
-    openings = data.get("doors", []) + data.get("windows", []) + data.get("passages", []) + topology_only + unconfirmed
+    # Older saved answers can identify a now-rejected dimension tick by its original polygon.
+    inactive = topology_only + unconfirmed + [item for item in data.get("rejected_openings", [])
+                                             if item.get("reject_reason") == ["dimension_endpoint"]]
+    openings = data.get("doors", []) + data.get("windows", []) + data.get("passages", []) + inactive
     by_id = {opening.get("id"): opening for opening in openings}
     if len(by_id) != len(openings):
         raise ValueError("Opening IDs must be unique")
@@ -166,6 +169,8 @@ def apply_review_decisions(classified, decisions, source_sha256):
     rejected[:] = [opening for opening in rejected if opening.get("id") not in selected]
     for uid, choice in selected.items():
         opening = by_id[uid]
+        if opening.get("reject_reason") == ["dimension_endpoint"]:
+            opening.pop("reject_reason")
         previous = copy.deepcopy(opening.get("classification"))
         opening["type"] = choice
         opening["classification"] = {
@@ -176,10 +181,10 @@ def apply_review_decisions(classified, decisions, source_sha256):
         }
         if choice == "ignore":
             rejected.append(opening)
-    topology_ids = {opening.get("id") for opening in topology_only + unconfirmed}
+    inactive_ids = {opening.get("id") for opening in inactive}
     accepted = [opening for opening in openings
                 if opening["type"] != "ignore"
-                and (opening.get("id") not in topology_ids or opening.get("id") in selected)]
+                and (opening.get("id") not in inactive_ids or opening.get("id") in selected)]
     data["doors"] = [opening for opening in accepted if opening["type"] == "door"]
     data["windows"] = [opening for opening in accepted if opening["type"] == "window"]
     data["passages"] = [opening for opening in accepted if opening["type"] == "open_passage"]

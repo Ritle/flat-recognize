@@ -14,7 +14,9 @@ import math
 from pathlib import Path
 
 import numpy as np
-from extract_rooms_v2 import extract_rooms
+from classify_openings import opening_axis, structural_union
+from door_leaf_evidence import wall_jamb_support
+from extract_rooms_v2 import extract_rooms, known_opening_barrier, leak_measurement_bbox, wall_mask
 from PIL import Image, ImageDraw
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
@@ -232,7 +234,7 @@ def with_windows(classified, candidates, indices, axis_evidence=None):
     return result
 
 
-def recover_windows(prediction, classified, rgb):
+def recover_thick_windows(prediction, classified, rgb):
     height, width = rgb.shape[:2]
     for data in (prediction, classified):
         meta = data.get("meta", {})
@@ -285,6 +287,75 @@ def recover_windows(prediction, classified, rgb):
             return result, report
     report["reason"] = "no_topology_preserving_improvement"
     return copy.deepcopy(classified), report
+
+
+def dimension_tick(gray, bbox, mark, bounds):
+    """Match one perpendicular raster stroke at a detached dimension endpoint."""
+    side = mark["side"]
+    x0, y0, x1, y1 = bbox
+    outside = {"top": y1 < bounds[1], "bottom": y0 >= bounds[3],
+               "left": x1 < bounds[0], "right": x0 >= bounds[2]}
+    if not outside[side]:
+        return False
+    if side in ("left", "right"):
+        x0, y0, x1, y1 = y0, x0, y1, x1
+        gray = gray.T
+    width = x1 - x0
+    left, right = mark["span"]
+    if (width <= 0 or y1 - y0 < max(6, width * 2) or x0 < left - 1 or x1 > right + 1
+            or min(abs(y0 - mark["coordinate"]), abs(y1 - mark["coordinate"])) > max(3, width)):
+        return False
+    a, b = max(2, round(x0)), min(gray.shape[1] - 3, round(x1))
+    strip = gray[max(0, round(y0)):round(y1)+1].astype(np.int16)
+    if a > b or not len(strip):
+        return False
+    ink = strip[:, a:b+1]
+    flank = np.minimum(strip[:, a-2:b-1], strip[:, a+2:b+3])
+    rails = np.flatnonzero(((ink < 190) & (flank > ink + 20)).mean(axis=0) >= .8)
+    return bool(len(rails) and rails[-1] - rails[0] <= 1)
+
+
+def recover_windows(prediction, classified, rgb):
+    result, report = recover_thick_windows(prediction, classified, rgb)
+    weak = []
+    for window in result.get("windows", []):
+        evidence = window.get("classification") or {}
+        if (window.get("source_class") in ("door", "window") and window.get("bbox")
+                and evidence.get("method") == "jamb_leaf_and_arc"
+                and evidence.get("confirmed") is False and not evidence.get("evidence")
+                and not evidence.get("requires_review")):
+            weak.append(window)
+    if not weak:
+        return result, report
+    gray = rgb.min(axis=2)
+    walls = wall_mask(result, *gray.shape)
+    openings = (result.get("doors", []) + result.get("windows", []) + result.get("passages", []) +
+                [o for o in result.get("topology_only_openings", []) if o.get("topology_mask_use") is not False])
+    marks = []
+    bounds = leak_measurement_bbox(walls, gray, known_opening_barrier(walls, openings), marks)
+    if not marks:
+        return result, report
+    supports = structural_union(result.get("walls", []))
+    matches = {}
+    for window in weak:
+        mark = next((end for end in marks if dimension_tick(gray, window["bbox"], end, bounds)), None)
+        if mark and min(wall_jamb_support(*opening_axis(window), supports)) == 0:
+            matches[window["id"]] = mark
+    if not matches:
+        return result, report
+    trial = copy.deepcopy(result)
+    for window in trial["windows"]:
+        if window.get("id") in matches:
+            window.update(reject_reason=["dimension_endpoint"], dimension_endpoint=matches[window["id"]])
+            trial.setdefault("rejected_openings", []).append(window)
+    for key in ("windows", "openings"):
+        trial[key] = [o for o in trial.get(key, []) if o.get("id") not in matches]
+    before, _, _ = extract_rooms(result, rgb)
+    after, _, _ = extract_rooms(trial, rgb)
+    if before["rooms"] and before["rooms"] == after["rooms"]:
+        report["rejected_dimension_endpoints"] = sorted(matches)
+        return trial, report
+    return result, report
 
 
 def main():

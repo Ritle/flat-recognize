@@ -590,7 +590,7 @@ def exterior_envelope_candidate(barrier, walls, gray=None):
     return cv2.bitwise_or(barrier, additions), additions, diagnostics
 
 
-def leak_measurement_bbox(walls, gray, known_barrier):
+def leak_measurement_bbox(walls, gray, known_barrier, dimension_ends=None):
     """Exclude a detached margin only when its short marks share a long thin raster line."""
     x, y, width, height = cv2.boundingRect(walls)
     if not width or not height:
@@ -600,7 +600,9 @@ def leak_measurement_bbox(walls, gray, known_barrier):
     barrier = known_barrier[y:y+height, x:x+width]
     total = np.count_nonzero(mask)
 
-    def margin_depth(field, ink, sealed):
+    verified = []
+
+    def margin_depth(field, ink, sealed, side):
         occupied = np.flatnonzero(field.any(axis=1))
         gaps = np.flatnonzero(np.diff(occupied) > 1)
         if not len(gaps):
@@ -631,15 +633,25 @@ def leak_measurement_bbox(walls, gray, known_barrier):
             line = strip[row].astype(np.int16)
             flanks = np.minimum(strip[row-2], strip[row+2])
             if np.mean((line < 220) & (flanks > line + 20)) >= .8:
+                if dimension_ends is not None:
+                    horizontal = side in ("top", "bottom")
+                    offset = x if horizontal else y
+                    coordinate = {"top": y + row, "bottom": y + height - 1 - row,
+                                  "left": x + row, "right": x + width - 1 - row}[side]
+                    for a, b in (spans[0], spans[-1]):
+                        verified.append({"side": side, "coordinate": coordinate,
+                                         "span": [int(offset + a), int(offset + b - 1)]})
                 return int(following)
         return 0
 
-    top = margin_depth(mask, raster, barrier)
-    bottom = margin_depth(mask[::-1], raster[::-1], barrier[::-1])
-    left = margin_depth(mask.T, raster.T, barrier.T)
-    right = margin_depth(mask.T[::-1], raster.T[::-1], barrier.T[::-1])
+    top = margin_depth(mask, raster, barrier, "top")
+    bottom = margin_depth(mask[::-1], raster[::-1], barrier[::-1], "bottom")
+    left = margin_depth(mask.T, raster.T, barrier.T, "left")
+    right = margin_depth(mask.T[::-1], raster.T[::-1], barrier.T[::-1], "right")
     if not any((top, bottom, left, right)) or top + bottom >= height or left + right >= width:
         return None
+    if dimension_ends is not None:
+        dimension_ends.extend(verified)
     return [x + left, y + top, x + width - right, y + height - bottom]
 
 
@@ -970,7 +982,7 @@ def extract_rooms(data, rgb):
         (opening.get("classification") or {}).get("method") not in
         ("user_ignored", "merged_window_fragment", "rejected_duplicate_window_edge_strip")
         and not {"duplicate_parallel_window_layer", "one_sided_window_endcap",
-                 "one_sided_unconfirmed_window", "no_jamb_unconfirmed_window"}.intersection(
+                 "one_sided_unconfirmed_window", "no_jamb_unconfirmed_window", "dimension_endpoint"}.intersection(
             opening.get("reject_reason", []))
         for opening in data.get("rejected_openings", []))
     if automatic_rejections:

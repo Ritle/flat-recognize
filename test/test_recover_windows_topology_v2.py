@@ -38,6 +38,42 @@ class TopologyWindowRecoveryTests(unittest.TestCase):
         self.classified = {"meta": {"width": 600, "height": 400},
                            "openings": [], "doors": [], "windows": []}
 
+    def test_detached_dimension_tick_requires_raster_evidence_and_stable_rooms(self):
+        def rectangle(a, b, c, d):
+            return [[a, b], [c, b], [c, d], [a, d]]
+
+        walls = [{"outer": rectangle(45, 50, 175, 175), "holes": [rectangle(51, 56, 169, 169)]}]
+        walls.extend({"outer": rectangle(x-2, 8, x+2, 14)} for x in (50, 170))
+        window = {"id": 7, "bbox": [48, 13, 52, 26], "outer": rectangle(48, 13, 52, 26),
+                  "source_class": "door", "type": "window",
+                  "classification": {"method": "jamb_leaf_and_arc", "confirmed": False}}
+        meta = {"width": 200, "height": 200}
+        classified = {"meta": meta, "openings": [window], "windows": [window], "walls": walls}
+        rgb = np.full((200, 200, 3), 255, dtype=np.uint8)
+        rgb[8:27, 50] = 70
+        rgb[8:15, 170] = 70
+
+        def recognize():
+            return recover_windows({"meta": meta}, classified, rgb)[0]
+
+        self.assertEqual(recognize(), classified)
+        rgb[11, 50:171] = 70
+        result = recognize()
+        self.assertFalse(result["openings"])
+        self.assertFalse(result["windows"])
+        self.assertEqual(result["rejected_openings"][0]["reject_reason"], ["dimension_endpoint"])
+        self.assertEqual(result["rejected_openings"][0]["dimension_endpoint"]["side"], "top")
+        window["classification"]["confirmed"] = True
+        self.assertEqual(recognize(), classified)
+        window["classification"]["confirmed"] = False
+        rgb[13:27, 48] = 70  # A second parallel rail can belong to a frame.
+        self.assertEqual(recognize(), classified)
+        rgb[13:27, 48] = 255
+        with patch("recover_windows_topology_v2.extract_rooms",
+                   side_effect=[({"rooms": [room(51, 56, 169, 169)]}, None, None),
+                                ({"rooms": [room(51, 56, 168, 169)]}, None, None)]):
+            self.assertEqual(recognize(), classified)
+
     def test_unique_pair_of_raster_rails_suggests_axis_without_changing_polygon(self):
         gray = np.full((100, 160), 255, dtype=np.uint8)
         gray[20, 20:141] = 0
