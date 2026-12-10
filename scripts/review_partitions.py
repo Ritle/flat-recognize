@@ -130,7 +130,8 @@ def apply_partition_decisions(classified, previous_rooms, rgb, decisions, source
                 raise ValueError("Selected door overlaps an existing opening")
         trial, additions = apply_closures(barrier, [candidate])
         trial_inferred = inferred | additions
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_diagnostics = room_candidates(
+            trial, walls, trial_inferred, current_diagnostics.get("leak_measurement_bbox"))
         if (len(trial_rooms) <= len(current_rooms)
                 or trial_diagnostics["interior_area_px"]
                 < current_diagnostics["interior_area_px"] * .98
@@ -169,6 +170,8 @@ def apply_partition_decisions(classified, previous_rooms, rgb, decisions, source
     diagnostics["interior_area_px"] = current_diagnostics["interior_area_px"]
     diagnostics["outside_fraction_in_structure"] = current_diagnostics[
         "outside_fraction_in_structure"]
+    if "outside_fraction_in_wall_bbox" in current_diagnostics:
+        diagnostics["outside_fraction_in_wall_bbox"] = current_diagnostics["outside_fraction_in_wall_bbox"]
     if accepted:
         diagnostics.setdefault("warnings", []).append(
             "Границы помещений разделены по выбору пользователя; опора стены или двери не подтверждена.")

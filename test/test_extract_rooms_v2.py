@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from extract_rooms_v2 import (axis_pairs, endpoint_wall_arc_candidates, exterior_envelope_candidate, extract_rooms,
-                              gap_candidates, prune_redundant_weak_closures, unrelated_leaf_closures)
+                              gap_candidates, leak_measurement_bbox, prune_redundant_weak_closures,
+                              room_candidates, unrelated_leaf_closures)
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -32,6 +33,45 @@ def source(walls, leaf=False):
 
 
 class RoomsTests(unittest.TestCase):
+    def test_leak_measurement_discounts_verified_remote_dimension_lines(self):
+        walls = np.zeros((200, 200), np.uint8)
+        cv2.rectangle(walls, (50, 50), (170, 170), 255, 4)
+        cv2.line(walls, (110, 50), (110, 170), 255, 4)
+        for end in (50, 170):
+            cv2.rectangle(walls, (end-2, 8), (end+2, 14), 255, -1)
+            cv2.rectangle(walls, (8, end-2), (14, end+2), 255, -1)
+        for turns in range(4):
+            for gap in (False, True):
+                with self.subTest(turns=turns, gap=gap):
+                    mask = walls.copy()
+                    if gap:
+                        mask[45:56, 125:155] = 0
+                    gray = cv2.bitwise_not(mask)
+                    self.assertIsNone(leak_measurement_bbox(mask, gray, mask))
+                    cv2.line(gray, (50, 11), (170, 11), 80)
+                    cv2.line(gray, (11, 50), (11, 170), 80)
+                    mask, gray = (np.rot90(a, turns).copy() for a in (mask, gray))
+                    bounds = leak_measurement_bbox(mask, gray, mask)
+                    rooms, info = room_candidates(mask, mask, np.zeros_like(mask), bounds)
+                    self.assertEqual(len(rooms), 1 if gap else 2)
+                    self.assertGreater(info["outside_fraction_in_wall_bbox"], .25)
+                    if gap:
+                        self.assertGreater(info["outside_fraction_in_structure"], .4)
+                    else:
+                        self.assertLess(info["outside_fraction_in_structure"], .01)
+
+    def test_leak_measurement_keeps_margin_connected_by_an_opening(self):
+        walls = np.zeros((200, 200), np.uint8)
+        cv2.rectangle(walls, (50, 50), (170, 170), 255, 4)
+        for end in (50, 170):
+            cv2.rectangle(walls, (end-2, 8), (end+2, 14), 255, -1)
+        gray = cv2.bitwise_not(walls)
+        cv2.line(gray, (50, 11), (170, 11), 80)
+        self.assertIsNotNone(leak_measurement_bbox(walls, gray, walls))
+        barrier = walls.copy()
+        cv2.line(barrier, (50, 14), (50, 50), 255, 4)
+        self.assertIsNone(leak_measurement_bbox(walls, gray, barrier))
+
     def test_reviewed_interior_gap_separates_rooms_on_one_shared_axis(self):
         from add_openings import door_width_cm
         from recover_openings_v2 import recover_openings

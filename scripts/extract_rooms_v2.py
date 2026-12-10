@@ -347,7 +347,7 @@ def apply_closures(barrier, closures):
     return cv2.bitwise_or(result, additions), additions
 
 
-def prune_redundant_weak_closures(barrier, walls, inferred, candidates):
+def prune_redundant_weak_closures(barrier, walls, inferred, candidates, leak_bbox=None):
     """Discard weak closures that preserve rooms or only enclose a narrow sliver."""
     retained = list(candidates)
     rejected = []
@@ -356,11 +356,11 @@ def prune_redundant_weak_closures(barrier, walls, inferred, candidates):
         if not line_only and not candidate.get("partial_jamb_leaf_unconfirmed"):
             continue
         full_barrier, full_additions = apply_closures(barrier, retained)
-        full_rooms, full_info = room_candidates(full_barrier, walls, inferred | full_additions)
+        full_rooms, full_info = room_candidates(full_barrier, walls, inferred | full_additions, leak_bbox)
         remaining = [item for item in retained if item is not candidate]
         reduced_barrier, reduced_additions = apply_closures(barrier, remaining)
         reduced_rooms, reduced_info = room_candidates(
-            reduced_barrier, walls, inferred | reduced_additions)
+            reduced_barrier, walls, inferred | reduced_additions, leak_bbox)
         protected = full_rooms
         ignored_area = 0
         if line_only:
@@ -480,7 +480,7 @@ def possible_room_partitions(barrier, walls, inferred, rooms, diagnostics, gray,
         if not candidate_inside_existing_room(candidate, rooms):
             continue
         trial, _ = apply_closures(barrier, [candidate])
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, inferred)
+        trial_rooms, trial_diagnostics = room_candidates(trial, walls, inferred, diagnostics.get("leak_measurement_bbox"))
         if (len(trial_rooms) <= len(rooms)
                 or trial_diagnostics["interior_area_px"] < diagnostics["interior_area_px"] * .98
                 or trial_diagnostics["outside_fraction_in_structure"]
@@ -590,7 +590,60 @@ def exterior_envelope_candidate(barrier, walls, gray=None):
     return cv2.bitwise_or(barrier, additions), additions, diagnostics
 
 
-def room_candidates(barrier, walls, inferred):
+def leak_measurement_bbox(walls, gray, known_barrier):
+    """Exclude a detached margin only when its short marks share a long thin raster line."""
+    x, y, width, height = cv2.boundingRect(walls)
+    if not width or not height:
+        return None
+    mask = walls[y:y+height, x:x+width]
+    raster = gray[y:y+height, x:x+width]
+    barrier = known_barrier[y:y+height, x:x+width]
+    total = np.count_nonzero(mask)
+
+    def margin_depth(field, ink, sealed):
+        occupied = np.flatnonzero(field.any(axis=1))
+        gaps = np.flatnonzero(np.diff(occupied) > 1)
+        if not len(gaps):
+            return 0
+        last, following = occupied[gaps[0]:gaps[0]+2]
+        if last + 1 > field.shape[0] * .08 or following - last < max(6, (last + 1) / 2):
+            return 0
+        if sealed[last+1:following].any(axis=1).all():
+            return 0  # Known openings can connect detached wall ends to the plan.
+        marks = field[:last+1]
+        spans = np.flatnonzero(np.diff(np.r_[False, marks.any(axis=0), False])).reshape(-1, 2)
+        if (len(spans) < 2 or np.count_nonzero(marks) > total * .05
+                or np.max(spans[:, 1] - spans[:, 0]) > field.shape[1] * .08):
+            return 0
+        start, stop = spans[0, 0], spans[-1, 1]
+        if stop - start < field.shape[1] * .5:
+            return 0
+        strip = ink[:, start:stop]
+        components = cv2.connectedComponentsWithStats(marks)[2][1:]
+        near = max(2, round((last + 1) * .15))
+        for row in range(2, min(last + 1, len(strip) - 2)):
+            # A dimension rule crosses both end marks and is brighter on either side.
+            if not all(marks[row, a:b].any() for a, b in (spans[0], spans[-1])):
+                continue
+            if np.any((components[:, 1] > row + near) |
+                      (components[:, 1] + components[:, 3] - 1 < row - near)):
+                continue
+            line = strip[row].astype(np.int16)
+            flanks = np.minimum(strip[row-2], strip[row+2])
+            if np.mean((line < 220) & (flanks > line + 20)) >= .8:
+                return int(following)
+        return 0
+
+    top = margin_depth(mask, raster, barrier)
+    bottom = margin_depth(mask[::-1], raster[::-1], barrier[::-1])
+    left = margin_depth(mask.T, raster.T, barrier.T)
+    right = margin_depth(mask.T[::-1], raster.T[::-1], barrier.T[::-1])
+    if not any((top, bottom, left, right)) or top + bottom >= height or left + right >= width:
+        return None
+    return [x + left, y + top, x + width - right, y + height - bottom]
+
+
+def room_candidates(barrier, walls, inferred, leak_bbox=None):
     h, w = barrier.shape
     count, labels, stats, centroids = cv2.connectedComponentsWithStats(
         cv2.bitwise_not(barrier), connectivity=8)
@@ -653,10 +706,17 @@ def room_candidates(barrier, walls, inferred):
                       "bbox": [x, y, x + bw, y + bh], "area_px": area,
                       "area_ratio": round(area / (w * h), 4),
                       "uncertain": bool(np.any(component & (adjacent_inferred > 0)))})
-    free_in_bbox = barrier[y1:y2, x1:x2] == 0
-    leak_fraction = float(np.count_nonzero(outside[y1:y2, x1:x2] & free_in_bbox)
-                          / max(1, np.count_nonzero(free_in_bbox)))
-    return rooms, {"outside_fraction_in_structure": round(leak_fraction, 4),
+    def outside_fraction(bounds):
+        left, top, right, bottom = bounds
+        free = barrier[top:bottom, left:right] == 0
+        exterior_free = outside[top:bottom, left:right] & free
+        fraction = float(np.count_nonzero(exterior_free)) / max(1, np.count_nonzero(free))
+        return round(fraction, 4)
+
+    measurement = {"outside_fraction_in_structure": outside_fraction(leak_bbox or bbox)}
+    if leak_bbox is not None:
+        measurement.update(leak_measurement_bbox=leak_bbox, outside_fraction_in_wall_bbox=outside_fraction(bbox))
+    return rooms, {**measurement,
                    "connected_components": count - 1, "rejected_components": rejected,
                    "min_room_area": minimum,
                    "interior_area_px": sum(room["area_px"] for room in rooms)}
@@ -671,7 +731,7 @@ def wall_mask(data, h, w):
     return walls
 
 
-def exterior_gap_trial(barrier, walls, gray, rejected, thickness, wall_thickness):
+def exterior_gap_trial(barrier, walls, gray, rejected, thickness, wall_thickness, leak_bbox=None):
     """Locate a single blank gap whose closure recovers a substantial interior."""
     if not np.any(walls):
         return None
@@ -707,7 +767,7 @@ def exterior_gap_trial(barrier, walls, gray, rejected, thickness, wall_thickness
     best = None
     for candidate in candidates:
         trial, additions = apply_closures(barrier, [candidate])
-        rooms, info = room_candidates(trial, walls, additions)
+        rooms, info = room_candidates(trial, walls, additions, leak_bbox)
         if len(rooms) != 1 or info["interior_area_px"] < width * height * .35:
             continue
         if best is not None:
@@ -742,9 +802,10 @@ def extract_rooms(data, rgb):
     barrier = known_opening_barrier(walls, data.get("doors", []) + data.get("windows", [])
                                     + data.get("passages", []) + active_topology)
     inferred = np.zeros_like(walls)
-    rooms, diagnostics = room_candidates(barrier, walls, inferred)
-    passes = [{"name": "known_openings", "rooms": len(rooms), **diagnostics}]
     gray = rgb.min(axis=2)
+    leak_bbox = leak_measurement_bbox(walls, gray, barrier)
+    rooms, diagnostics = room_candidates(barrier, walls, inferred, leak_bbox)
+    passes = [{"name": "known_openings", "rooms": len(rooms), **diagnostics}]
     wall_shapes = structural_union(data.get("walls", []))
     _, wall_only_thickness = wall_endpoints(walls)
     closures = []
@@ -754,7 +815,7 @@ def extract_rooms(data, rgb):
     if diagnostics["outside_fraction_in_structure"] >= 0.9:
         trial, additions, envelope = exterior_envelope_candidate(barrier, walls, gray)
         trial_inferred = inferred | additions
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred, leak_bbox)
         accepted = (envelope["accepted"] and bool(trial_rooms)
                     and len(trial_rooms) >= len(rooms)
                     and preserves_existing_rooms(rooms, trial_rooms)
@@ -775,11 +836,11 @@ def extract_rooms(data, rgb):
                                           sampling_thickness=wall_only_thickness,
                                           wall_shapes=wall_shapes)
         candidates, redundant = prune_redundant_weak_closures(
-            barrier, walls, inferred, candidates)
+            barrier, walls, inferred, candidates, leak_bbox)
         info["redundant_weak_closures"] = redundant
         trial, additions = apply_closures(barrier, candidates)
         trial_inferred = inferred | additions
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred, leak_bbox)
         base_area = diagnostics["interior_area_px"]
         lost_area = max(0, base_area - trial_diagnostics["interior_area_px"])
         closure_area = int(np.count_nonzero(additions))
@@ -808,7 +869,7 @@ def extract_rooms(data, rgb):
         retained = [c for c in closures if c not in unrelated]
         trial, additions = apply_closures(initial_barrier, retained)
         trial_inferred = initial_inferred | additions
-        trial_rooms, trial_info = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_info = room_candidates(trial, walls, trial_inferred, leak_bbox)
         if (preserves_existing_rooms(rooms, trial_rooms) and trial_info["outside_fraction_in_structure"]
                 <= diagnostics["outside_fraction_in_structure"] + .005):
             barrier, inferred, rooms, diagnostics = trial, trial_inferred, trial_rooms, trial_info
@@ -822,7 +883,7 @@ def extract_rooms(data, rgb):
     for candidate in transverse_candidates:
         trial, additions = apply_closures(barrier, [candidate])
         trial_inferred = inferred | additions
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred, leak_bbox)
         if (len(trial_rooms) <= len(rooms)
                 or trial_diagnostics["outside_fraction_in_structure"]
                 >= diagnostics["outside_fraction_in_structure"] - .02
@@ -845,7 +906,7 @@ def extract_rooms(data, rgb):
         considered_windows += 1
         trial = barrier | additions
         trial_inferred = inferred | additions
-        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred)
+        trial_rooms, trial_diagnostics = room_candidates(trial, walls, trial_inferred, leak_bbox)
         if (len(trial_rooms) <= len(rooms)
                 or trial_diagnostics["outside_fraction_in_structure"]
                 >= diagnostics["outside_fraction_in_structure"] - .02
@@ -862,7 +923,7 @@ def extract_rooms(data, rgb):
     exterior_gap = None
     if not rooms:
         trial = exterior_gap_trial(barrier, walls, gray, data.get("rejected_openings", []),
-                                   thickness, wall_only_thickness)
+                                   thickness, wall_only_thickness, leak_bbox)
         if trial is not None:
             exterior_gap, barrier, additions, rooms, diagnostics = trial
             inferred |= additions

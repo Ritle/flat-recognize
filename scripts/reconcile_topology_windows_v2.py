@@ -244,7 +244,7 @@ def reconcile_duplicate_layers(classified, rooms, report, rgb, template, scale, 
         remaining = physical + [o for uid, o in active.items() if uid not in ids]
         removed = barrier & sealed & ~known_opening_barrier(walls, remaining) & ~inferred
         trial = barrier & ~removed
-        rebuilt, diagnostics = room_candidates(trial, walls, inferred)
+        rebuilt, diagnostics = room_candidates(trial, walls, inferred, rooms["diagnostics"].get("leak_measurement_bbox"))
         expansion = expanded_component(baseline, rebuilt, barrier, trial, removed)
         if expansion is None:
             continue
