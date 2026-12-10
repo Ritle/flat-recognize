@@ -275,7 +275,22 @@ def validate_recognition(rooms, project=None, bindings=None, scale=1.0, geometry
         if shape is not None:
             source_polygons.append((name, shape))
         if room.get("uncertain"):
-            issue("uncertain_room", "warning", f"{name}: граница восстановлена предположительно.")
+            check = room.get("boundary_check")
+            candidates = check.get("unsupported_spans", []) if isinstance(check, dict) else []
+            spans = []
+            for candidate in candidates if isinstance(candidates, list) else []:
+                segment = candidate.get("span") if isinstance(candidate, dict) else None
+                if (isinstance(segment, (list, tuple)) and len(segment) == 2
+                        and all(isinstance(p, (list, tuple)) and len(p) == 2 and all(map(finite, p))
+                                for p in segment)):
+                    spans.append(candidate)
+            if spans:
+                location = spans[0]["span"][0]
+                issue("uncertain_room", "warning",
+                      f"{name}: проверьте границу на исходном плане около ({location[0]:g}, {location[1]:g}) px. "
+                      f"Участков для проверки — {len(spans)}.", room_index=index + 1, unsupported_spans=spans)
+            else:
+                issue("uncertain_room", "warning", f"{name}: граница восстановлена предположительно.")
     overlaps(source_polygons, "source")
     diagnostics = rooms.get("diagnostics", {})
     if not isinstance(diagnostics, dict):

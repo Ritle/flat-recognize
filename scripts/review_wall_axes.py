@@ -164,6 +164,7 @@ def apply_wall_axes(graph, review, bind, thickness_px):
         stations = limits + [p[along] for p in bridge["span"]]
         bridge["span"] = [[v, a[1]] if along == 0 else [a[0], v] for v in (min(stations), max(stations))]
         bridge["clear_span"] = span
+        bridge["measured_jambs"] = bool(matches)
         check, _ = bind(bridge, lines)
         if check is None or check["index"] != owners[0]:
             raise ValueError("Reviewed opening left its original wall")

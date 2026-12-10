@@ -72,7 +72,7 @@ def run_job(image, source_path, prediction_path, output_dir, *, graph_path=None,
         stages.append(dict(stage='furniture_review',
                            reviewed_branches=len(graph['diagnostics'].get('reviewed_furniture_removals', []))))
     project, report = build_graph_project(graph, template, windows, passage_template=passages,
-                                          wall_thickness_cm=wall_thickness_cm, wall_axis_review=axis_review,
+                                          wall_thickness_cm=wall_thickness_cm, wall_axis_review=axis_review, raster_rgb=rgb,
                                           allow_single_door_for_paired_leaves=allow_single_door_for_paired_leaves)
     if not project['levels'][0]['areas']:
         quality = report['quality']

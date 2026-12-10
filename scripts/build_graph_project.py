@@ -17,6 +17,7 @@ from shapely.ops import polygonize, unary_union
 from add_openings import build_hole_shape, find_door_template
 from add_windows import find_window_template, scale_hole_shape, scale_sill_shape
 from graph_export_geometry import carrier_geometry, merge_straight_chains, regularize_opening_carriers
+from graph_boundary_evidence import audit_room_boundaries
 from graph_topology import unresolved_gap_items
 from review_wall_axes import apply_wall_axes
 from validate_recognition import finite, validate_recognition
@@ -156,7 +157,7 @@ def simplify_nominal_walls(graph, thickness_px):
 
 
 def build_graph_project(graph, template, window_template, *, scale=None, origin=(0, 0), height=270,
-                        wall_thickness_cm=None, wall_axis_review=None,
+                        wall_thickness_cm=None, wall_axis_review=None, raster_rgb=None,
                         allow_single_door_for_paired_leaves=False, passage_template=None, _simplify=True):
     if graph.get("coordinate_space") != "source_raster":
         raise ValueError("Graph must be in source_raster coordinates")
@@ -240,7 +241,7 @@ def build_graph_project(graph, template, window_template, *, scale=None, origin=
                                               scale=scale, origin=origin, height=height, wall_thickness_cm=wall_thickness_cm,
                                               allow_single_door_for_paired_leaves=allow_single_door_for_paired_leaves,
                                               passage_template=passage_template, wall_axis_review=wall_axis_review,
-                                              _simplify=False)
+                                              raster_rgb=raster_rgb, _simplify=False)
         report["merged_chains"] = merged
         report["nominal_wall_chains"] = wall_chains
         if wall_axis_review is not None:
@@ -340,6 +341,8 @@ def build_graph_project(graph, template, window_template, *, scale=None, origin=
     project["levels"][0].update(height=height, connectors=nodes, segments=segments,
                                  areas=areas, elements=elements, tapes=[])
     report["dangling_node_ids"] = [n["uuid"] for n in nodes if len(n["adjacency"]) <= 1]
+    if raster_rgb is not None and wall_axis_review is not None and not report["unbound_openings"]:
+        audit_room_boundaries(raster_rgb, wall_axis_review, lines, segments, areas, report)
     report["quality"] = validate_recognition(recognition, project, report["bindings"], scale,
                                               report, allow_empty_rooms=True)
     return project, report

@@ -24,6 +24,13 @@ def render_graph_export(image, project, report):
             midpoint = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
             draw.text((midpoint[0] + 3, midpoint[1] + 3), str(index), fill=color,
                       stroke_width=1, stroke_fill='black')
+    for room in report.get('rooms', []):
+        for gap in room.get('boundary_check', {}).get('unsupported_spans', []):
+            a, b = map(tuple, gap['span'])
+            if a == b:
+                draw.ellipse((a[0]-1, a[1]-1, a[0]+1, a[1]+1), fill='#ff3030')
+            else:
+                draw.line([a, b], fill='#ff3030', width=3)
     return overlay, geometry
 
 

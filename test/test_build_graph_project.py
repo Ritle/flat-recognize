@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import sys
 import unittest
+import numpy as np
 
 from shapely.geometry import LineString, Point
 
@@ -135,6 +136,32 @@ class GraphExportTest(unittest.TestCase):
         codes = [i["code"] for i in report["quality"]["issues"]]
         self.assertIn("scale_reference_mismatch", codes)
         self.assertNotIn("scale_checked_on_dimensions", codes)
+
+    def test_room_boundary_requires_reviewed_axes_raster_walls_and_visible_jambs(self):
+        data = graph(points=[(20,20),(90,20),(90,90),(20,90)],
+                     openings=[dict(kind="doors", span=[[40.5,20],[60.5,20]])])
+        runs = [[20,20,90],[90,20,90]]
+        review = dict(horizontal=runs, vertical=runs, image_sha256="fixture",
+                      jambs=[dict(kind="doors", near=[50,20], limits=[40.5,60.5])])
+        rgb = np.full((112,112,3),255,np.uint8)
+        for n in (20,90):
+            rgb[n-3:n+4,17:94] = 50
+            rgb[17:94,n-3:n+4] = 50
+        rgb[17:24,41:61] = 250
+        def verify():
+            return self.build(data, wall_axis_review=review, wall_thickness_cm=12, raster_rgb=rgb)[1]
+        self.assertFalse(verify()["rooms"][0]["uncertain"])
+        rgb[89:92,49:55] = 240
+        checked = verify()
+        issue = next(i for i in checked["quality"]["issues"] if i["code"] == "uncertain_room")
+        self.assertEqual(issue["unsupported_spans"][0]["span"], [[49,90],[54,90]])
+        rgb[89:92,49:55] = 50
+        rgb[17:24,41:61] = 50
+        self.assertEqual(verify()["rooms"][0]["boundary_check"]["unsupported_spans"][0]["reason"],
+                         "unverified_opening")
+        rgb[17:24,41:61] = 250
+        review["vertical"] = []
+        self.assertTrue(verify()["rooms"][0]["uncertain"])
 
     def test_offset_junction_keeps_faces_and_openings_on_their_own_runs(self):
         for vertical in (False, True):
