@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from build_graph_project import build_graph_project, opening_binding
+from graph_boundary_evidence import check_wall
 from graph_export_geometry import merge_straight_chains, regularize_opening_carriers
 from validate_recognition import validate_recognition
 
@@ -162,6 +163,34 @@ class GraphExportTest(unittest.TestCase):
         rgb[17:24,41:61] = 250
         review["vertical"] = []
         self.assertTrue(verify()["rooms"][0]["uncertain"])
+
+    def test_measured_door_jambs_on_both_sides_of_a_single_ink_stroke(self):
+        for vertical in (False, True):
+            def point(x, y):
+                return [y, x] if vertical else [x, y]
+            line = LineString([point(10, 20.5), point(70, 20.5)])
+            run = [[20.5, 10, 70]]
+            runs = [[], run] if vertical else [run, []]
+            span = [point(30.5, 20.5), point(50.5, 20.5)]
+            opening = dict(span=span, kind="doors", measured_jambs=True)
+            ink = np.full((45, 80), 250, np.uint8)
+            ink[18:24, 10:71] = 50
+            ink[18:24, 31:51] = 245
+            ink[21, 31:51] = 40
+
+            def gaps(**overrides):
+                raster = ink.T if vertical else ink
+                return check_wall(line, 6, raster, runs, [dict(opening, **overrides)])
+
+            self.assertFalse(gaps())
+            self.assertTrue(gaps(measured_jambs=False))
+            self.assertTrue(gaps(kind="windows"))
+            # One neighbouring section still shows a jamb, but the other has a one-pixel offset.
+            ink[22, 50] = 50
+            self.assertTrue(gaps())
+            ink[22, 50] = 245
+            ink[22, 31:51] = 40
+            self.assertTrue(gaps())
 
     def test_offset_junction_keeps_faces_and_openings_on_their_own_runs(self):
         for vertical in (False, True):

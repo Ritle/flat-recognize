@@ -36,6 +36,30 @@ def audit_room_boundaries(rgb, review, lines, segments, areas, report):
         room["uncertain"] = bool(gaps)
 
 
+def visible_jambs(profile, first, last):
+    return (profile[first-1] < 150 and profile[last+1] < 150
+            and profile[first:first+2].mean() - profile[first-1] > 30
+            and profile[last-1:last+1].mean() - profile[last+1] > 30
+            and np.mean(profile[first:last+1] > 145) >= .7)
+
+
+def door_with_crossing_stroke(raster, normal, thickness, first, last):
+    """A single ink row crosses the cut. Verify both jambs on both sides of it."""
+    for row in {math.floor(normal), math.ceil(normal)}:
+        if (row < 1 or row+1 >= raster.shape[0]
+                or abs(row-normal) + 1 > thickness/2):
+            continue
+        inside = slice(first, last+1)
+        above, stroke, below = raster[row-1:row+2]
+        flank = np.minimum(above[inside], below[inside]).astype(float)
+        if (np.mean((stroke[inside] < 145) & (flank - stroke[inside] > 60)) >= .85
+                and all(visible_jambs(profile, first, last)
+                        and int(profile[first]) - int(profile[first-1]) > 30
+                        and int(profile[last]) - int(profile[last+1]) > 30 for profile in (above, below))):
+            return True
+    return False
+
+
 def check_wall(line, thickness, ink, runs, holes):
     a, b = line.coords
     along = 0 if a[1] == b[1] else 1
@@ -72,10 +96,9 @@ def check_wall(line, thickness, ink, runs, holes):
         first, last = math.ceil(left), math.floor(right)
         # Compare the first two interior pixels with the immediate solid jamb on each side.
         verified = (opening.get("measured_jambs") and 0 < first < last < len(axis)-1
-                    and axis[first-1] < 150 and axis[last+1] < 150
-                    and axis[first:first+2].mean() - axis[first-1] > 30
-                    and axis[last-1:last+1].mean() - axis[last+1] > 30
-                    and np.mean(axis[first:last+1] > 145) >= .7)
+                    and (visible_jambs(axis, first, last)
+                         or (opening.get("kind") in ("doors", "recovered_door")
+                             and door_with_crossing_stroke(raster, normal, thickness, first, last))))
         if not verified:
             gaps.append({"span": clear, "reason": "unverified_opening"})
         # A hole has its own check above. Only the remaining stations represent solid wall.
