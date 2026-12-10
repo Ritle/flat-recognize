@@ -116,16 +116,19 @@ def duplicate_window_edge_strips(windows):
             if orientation == "horizontal":
                 overlap = max(0.0, min(tx2, bx2) - max(tx1, bx1))
                 offset = abs((ty1 + ty2 - by1 - by2) / 2)
+                end_gap = min(abs(tx1 - bx1), abs(tx2 - bx2))
             else:
                 overlap = max(0.0, min(ty2, by2) - max(ty1, by1))
                 offset = abs((tx1 + tx2 - bx1 - bx2) / 2)
+                end_gap = min(abs(ty1 - by1), abs(ty2 - by2))
             frame = windows[broad_index].get("classification", {})
             other = windows[thin_index].get("classification", {})
             inside_frame = (frame.get("method") == "parallel_glazing_rails"
                             and (frame.get("evidence") or {}).get("frame_bbox")
                             and other.get("method") == "jamb_leaf_and_arc" and not other.get("evidence")
                             and min(tx1 - bx1, ty1 - by1, bx2 - tx2, by2 - ty2) >= -1
-                            and thin_length >= broad_length * .5)
+                            and (thin_length >= broad_length * .5
+                                 or (end_gap <= 2 and thin_length >= 2 * broad_width)))
             if ((not inside_frame and thin_width > broad_width * .4)
                     or overlap < thin_length * .9 or offset > broad_width / 2 + 2):
                 continue
@@ -315,13 +318,16 @@ def thin_glazing_frame(opening, gray, walls):
     """Measure a fragmented thin frame from parallel ink strokes bounded by solid jambs."""
     x0, y0, x1, y1, length, thickness, orientation = opening_geometry(opening)
     if (opening.get("source_class") != "window" or not 3 <= thickness <= 10
-            or length < max(24, 5 * thickness)
-            or Polygon(opening["outer"]).area > .65 * length * thickness
+            or length < max(24, 5 * thickness)):
+        return None
+    contour = Polygon(opening["outer"])
+    valid_contour = contour.is_valid
+    if ((valid_contour and contour.area > .65 * length * thickness)
             or min(wall_jamb_support(*opening_axis(opening), walls)) < 2):
         return None
     vertical = orientation == "vertical"
     lo, hi, bottom, top = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
-    return measure_thin_frame(gray, lo, hi, bottom, top, vertical)
+    return measure_thin_frame(gray, lo, hi, bottom, top, vertical, continuous=not valid_contour)
 
 
 def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False):
@@ -335,6 +341,18 @@ def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False)
         if ((stroke < 200) & (stroke + 15 < left) & (stroke + 15 < right)
                 & (stroke <= middle[pos-1]) & (stroke < middle[pos+1])).mean() >= .8:
             rails.append(pos)
+    if len(rails) == 2:
+        # With antialiasing the centre stroke can alternate between adjacent
+        # scanlines. Both must stay dark between the same two bright flanks.
+        bands = []
+        for pos in range(rails[0] + 2, rails[1] - 2):
+            darker = np.minimum(middle[pos], middle[pos+1])
+            lighter = np.maximum(middle[pos], middle[pos+1])
+            contrast = np.minimum(middle[pos-1], middle[pos+2]) - lighter
+            if ((lighter < 200) & (lighter - darker <= 15) & (contrast > 15)).mean() >= .8:
+                bands.append(pos)
+        if len(bands) == 1:
+            rails.insert(1, bands[0])
     if len(rails) != 3 or min(np.diff(rails)) < 2:
         return None
     lower, upper = rails[0], rails[-1]

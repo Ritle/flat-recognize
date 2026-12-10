@@ -90,6 +90,35 @@ class ClassifyOpeningsTests(unittest.TestCase):
             narrow_irregular_window(opening, pixels, structural_union(data["walls"]))
             self.assertEqual(opening["outer"], fragment)
 
+    def test_short_end_fragment_of_antialiased_frame(self):
+        data, _ = fixture(leaf=False, arc=False)
+        gray = np.full((240, 240), 255, np.uint8)
+        gray[96:105, 40:101] = gray[96:105, 160:221] = 0
+        gray[[97, 103], 101:160] = 110
+        gray[99:101, 101:160] = 160
+        gray[99, 101:160:2] = gray[100, 102:160:2] = 155
+        data["openings"] = [
+            {"source_class": "window", "outer": [[101, 100], [101, 103], [160, 103], [160, 97],
+                                                 [113, 97], [120, 100], [119, 103], [103, 103]]},
+            {"source_class": "door", "outer": [[101, 97], [119, 97], [119, 103], [101, 103]]},
+        ]
+        for variant in ("end", "middle", "pier", "no_centre_stroke"):
+            with self.subTest(variant=variant):
+                source, pixels = copy.deepcopy(data), gray.copy()
+                if variant == "middle":
+                    for point in source["openings"][1]["outer"]:
+                        point[0] += 18
+                elif variant == "pier":
+                    pixels[96:105, 130:134] = 0
+                elif variant == "no_centre_stroke":
+                    pixels[99:101, 101:160] = 255
+                result = classify_openings(source, np.repeat(pixels[:, :, None], 3, axis=2))
+                if variant == "end":
+                    self.assertEqual([w["bbox"] for w in result["windows"]], [[101, 97, 160, 103]])
+                    self.assertEqual(result["rejected_openings"][0]["classification"]["rejection"]["parent_id"], 0)
+                else:
+                    self.assertFalse(result["rejected_openings"])
+
     def test_irregular_window_requires_unique_ruled_strip_and_both_wall_ends(self):
         raster = np.full((110, 130), 255, np.uint8)
         raster[30:40, 10:20] = raster[30:40, 101:110] = 110
