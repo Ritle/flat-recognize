@@ -1,7 +1,9 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,6 +14,36 @@ from test.test_build_graph_project import graph
 
 
 class GraphExportEvaluationTest(unittest.TestCase):
+    def test_cli_measured_jamb_check_uses_only_strict_annotations(self):
+        data = graph(openings=[dict(kind='doors', span=[[20, 0], [80, 0]])])
+        project, report = build_graph_project(data, json.loads((ROOT/'test/template.json').read_text()),
+                                               json.loads((ROOT/'test/template_window.json').read_text()))
+        door = dict(id='bedroom', span=[[20, 0], [80, 0]], jamb_tolerance_px=0.5)
+        truth = dict(version=1, image=dict(width=120, height=120), coverage=dict(doors='geometry'),
+                     doors=[door, dict(id='approximate', span=[[20, 100], [80, 100]])])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            gt, output = folder/'gt.json', folder/'accuracy.json'
+            command = [sys.executable, str(ROOT/'scripts/evaluate_graph_export.py'), str(gt),
+                       str(folder/'project.json'), str(folder/'report.json'), '--output', str(output)]
+            (folder/'project.json').write_text(json.dumps(project))
+            (folder/'report.json').write_text(json.dumps(report))
+            for case in ('exact', 'shifted', 'no_measured_openings'):
+                with self.subTest(case=case):
+                    if case == 'shifted':
+                        door['span'] = [[21, 0], [81, 0]]
+                    if case == 'no_measured_openings':
+                        del door['jamb_tolerance_px']
+                    gt.write_text(json.dumps(truth))
+                    result = subprocess.run(command + ['--check-measured-jambs'], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0 if case == 'exact' else 1, result.stderr)
+                    if case == 'shifted':
+                        self.assertIn('doors/bedroom', result.stderr)
+                        self.assertIn('bedroom', json.loads(output.read_text())['metrics']['doors']['unmatched_truth'])
+                        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+                    if case == 'no_measured_openings':
+                        self.assertIn('No measured opening jambs', result.stderr)
+
     def test_passage_jambs_checked_in_either_wall_direction(self):
         data = graph(openings=[dict(kind='passages', span=[[20, 0], [80, 0]])])
         templates = [json.loads((ROOT / 'test' / name).read_text())

@@ -6,6 +6,15 @@
       "removed_door_id": "bath",
       "previous_span": [[586, 204], [586, 226]],
       "reason": "Direct inspection of original raster: this span covers the solid east wall of the bathroom below its doorway. The actual bathroom-to-bedroom opening at y=174..201 is already annotated as bedroom-se. Removed the erroneous second doorway; its scoring region remains a negative region. Evaluate old and new exports with this same corrected GT. This annotation is not used by recognition."
+    },
+    {
+      "date": "2026-12-10",
+      "previous_door_spans": {
+        "bedroom-sw": [[225, 166], [225, 192]],
+        "bedroom-nw": [[225, 130], [225, 154]],
+        "bedroom-se": [[586, 174], [586, 201]]
+      },
+      "reason": "Original PNG, pixel centres: on columns 224 and 225 the light pixels in the two west bedroom doorways run from y=167 through 184 and y=137 through 154 respectively. Columns 583 through 586 give y=180 through 199 at the southeast bedroom. Endpoints are halfway between the last wall pixel and the first opening pixel. Wall centres were checked on intact wall sections beside each door."
     }
   ],
   "image": {
@@ -517,29 +526,13 @@
     },
     {
       "id": "bedroom-nw",
-      "span": [
-        [
-          225,
-          130
-        ],
-        [
-          225,
-          154
-        ]
-      ]
+      "span": [[224, 136.5], [224, 154.5]],
+      "jamb_tolerance_px": 0.5
     },
     {
       "id": "bedroom-sw",
-      "span": [
-        [
-          225,
-          166
-        ],
-        [
-          225,
-          192
-        ]
-      ]
+      "span": [[224, 166.5], [224, 184.5]],
+      "jamb_tolerance_px": 0.5
     },
     {
       "id": "boiler",
@@ -595,16 +588,8 @@
     },
     {
       "id": "bedroom-se",
-      "span": [
-        [
-          586,
-          174
-        ],
-        [
-          586,
-          201
-        ]
-      ]
+      "span": [[585, 179.5], [585, 199.5]],
+      "jamb_tolerance_px": 0.5
     },
     {
       "id": "entry",

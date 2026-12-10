@@ -53,6 +53,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ground_truth',type=Path);parser.add_argument('project',type=Path);parser.add_argument('report',type=Path)
     parser.add_argument('--image',type=Path,help='Verify image SHA-256 against ground truth')
+    parser.add_argument('--check-measured-jambs', action='store_true',
+                        help='Exit with a failure if an opening with a jamb tolerance is missing or out of tolerance')
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args();load=lambda path:json.loads(path.read_text(encoding='utf-8'))
     gt=load(args.ground_truth)
@@ -65,6 +67,16 @@ def main():
     args.output.write_text(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf-8')
     print(json.dumps({k:{a:m[a] for a in ('true_positive','false_positive','false_negative') if a in m}
                       for k,m in result['metrics'].items()}))
+    if args.check_measured_jambs:
+        measured = [(kind, item['id']) for kind in OPENING_TYPES.values()
+                    if gt.get('coverage', {}).get(kind) == 'geometry'
+                    for item in gt[kind] if 'jamb_tolerance_px' in item]
+        if not measured:
+            parser.exit(1, 'No measured opening jambs in the ground truth.\n')
+        missing = [f'{kind}/{name}' for kind, name in measured
+                   if name in result['metrics'][kind]['unmatched_truth']]
+        if missing:
+            parser.exit(1, 'Missing or displaced measured openings: ' + ', '.join(missing) + '\n')
 
 
 if __name__=='__main__':main()
