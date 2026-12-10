@@ -37,6 +37,35 @@ def fixture(arc=True, leaf=True):
 
 
 class ClassifyOpeningsTests(unittest.TestCase):
+    def test_truncated_window_requires_rails_up_to_the_supported_jamb(self):
+        data, _ = fixture(leaf=False, arc=False)
+        gray = np.full((240, 240), 255, np.uint8)
+        gray[96:105, 40:101] = gray[96:105, 160:221] = 0
+        gray[[97, 100, 103], 101:160] = 120
+        for variant in ("end", "start_vertical", "missing_rail", "missing_wall", "pier"):
+            with self.subTest(variant=variant):
+                source, pixels = copy.deepcopy(data), gray.copy()
+                a, b = (111, 160) if variant == "start_vertical" else (101, 150)
+                source["openings"][0]["outer"] = [[a, 97], [b, 97], [b, 103], [a, 103]]
+                if variant == "start_vertical":
+                    pixels = pixels.T
+                    for item in source["walls"] + source["openings"]:
+                        item["outer"] = [p[::-1] for p in item["outer"]]
+                elif variant == "missing_rail":
+                    pixels[100, 150:160] = 255
+                elif variant == "missing_wall":
+                    source["walls"].pop()
+                elif variant == "pier":
+                    pixels[96:105, 130:134] = 0
+                result = classify_openings(source, np.repeat(pixels[:, :, None], 3, axis=2))
+                window, = result["windows"]
+                if variant in ("end", "start_vertical"):
+                    expected = [97, 101, 103, 160] if variant == "start_vertical" else [101, 97, 160, 103]
+                    self.assertEqual(window["bbox"], expected)
+                    self.assertEqual(window["classification"]["method"], "parallel_glazing_rails")
+                else:
+                    self.assertEqual(window["outer"], source["openings"][0]["outer"])
+
     def test_complementary_weak_fragments_need_a_continuous_frame_between_outer_jambs(self):
         data, _ = fixture(leaf=False, arc=False)
         gray = np.full((240, 240), 255, np.uint8)

@@ -317,25 +317,34 @@ def classify_opening_with_leaf(gray, opening, walls):
 def thin_glazing_frame(opening, gray, walls):
     """Measure a fragmented thin frame from parallel ink strokes bounded by solid jambs."""
     x0, y0, x1, y1, length, thickness, orientation = opening_geometry(opening)
-    if (opening.get("source_class") != "window" or not 3 <= thickness <= 10
+    if (opening.get("source_class") not in ("window", "door") or not 3 <= thickness <= 10
             or length < max(24, 5 * thickness)):
-        return None
-    contour = Polygon(opening["outer"])
-    valid_contour = contour.is_valid
-    if ((valid_contour and contour.area > .65 * length * thickness)
-            or min(wall_jamb_support(*opening_axis(opening), walls)) < 2):
         return None
     vertical = orientation == "vertical"
     lo, hi, bottom, top = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+    support = wall_jamb_support(*opening_axis(opening), walls)
+    if min(support) < 2:
+        if max(support) < 2:
+            return None
+        frame = measure_thin_frame(gray, lo, hi, bottom, top, vertical, continuous=True,
+                                   truncated_end="start" if support[0] < 2 else "end")
+        if frame is None:
+            return None
+        x, y, xx, yy = frame
+        axis = (x + xx) / 2 if vertical else (y + yy) / 2
+        jambs = [(axis, y - 2), (axis, yy + 2)] if vertical else [(x - 2, axis), (xx + 2, axis)]
+        return frame if all(walls.covers(Point(p)) for p in jambs) else None
+    contour = Polygon(opening["outer"])
+    valid_contour = contour.is_valid
+    if opening.get("source_class") != "window" or (valid_contour and contour.area > .65 * length * thickness):
+        return None
     return measure_thin_frame(gray, lo, hi, bottom, top, vertical, continuous=not valid_contour)
 
 
-def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False):
-    raster = gray.T if vertical else gray
-    length = hi - lo
-    middle = raster[:, math.ceil(lo + length * .1):int(hi - length * .1)].astype(np.int16)
+def glazing_rail_positions(strip, bottom, top):
+    middle = strip.astype(np.int16)
     rails = []
-    for pos in range(max(2, math.floor(bottom) - 1), min(len(raster) - 2, math.ceil(top) + 2)):
+    for pos in range(max(2, math.floor(bottom) - 1), min(len(middle) - 2, math.ceil(top) + 2)):
         stroke = middle[pos]
         left, right = middle[pos-2:pos].max(axis=0), middle[pos+1:pos+3].max(axis=0)
         if ((stroke < 200) & (stroke + 15 < left) & (stroke + 15 < right)
@@ -353,12 +362,21 @@ def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False)
                 bands.append(pos)
         if len(bands) == 1:
             rails.insert(1, bands[0])
+    return rails
+
+
+def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False, truncated_end=None):
+    raster = gray.T if vertical else gray
+    length = hi - lo
+    rails = glazing_rail_positions(raster[:, math.ceil(lo + length * .1):int(hi - length * .1)], bottom, top)
     if len(rails) != 3 or min(np.diff(rails)) < 2:
         return None
     lower, upper = rails[0], rails[-1]
     middle_pos = round((lo + hi) / 2)
     margin = math.ceil(length * .2)
-    start, stop = max(0, math.floor(lo) - margin), min(raster.shape[1], math.ceil(hi) + margin + 1)
+    # Include the cap itself when looking beyond a truncated detection.
+    start = max(0, math.floor(lo) - margin - (3 if truncated_end == "start" else 0))
+    stop = min(raster.shape[1], math.ceil(hi) + margin + 1 + (3 if truncated_end == "end" else 0))
     caps = (raster[lower+1:upper, start:stop] < 80).mean(axis=0) >= .7
     runs = np.flatnonzero(np.diff(np.r_[False, caps, False])).reshape(-1, 2) + start
     before = [end for begin, end in runs if end - begin >= 3 and end <= middle_pos]
@@ -368,6 +386,12 @@ def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False)
     a, b = int(before[-1]), int(after[0])
     if max(abs(a - lo), abs(b - hi)) > margin or caps[a-start:b-start].mean() > .1:
         return None
+    if truncated_end is not None:
+        tail_start, tail_end = (a, math.floor(lo)) if truncated_end == "start" else (math.ceil(hi), b)
+        fixed_end_shift = abs(b - hi) if truncated_end == "start" else abs(a - lo)
+        if (fixed_end_shift > 2 or tail_end - tail_start < 3
+                or glazing_rail_positions(raster[:, tail_start:tail_end], bottom, top) != rails):
+            return None
     if continuous:
         # A pier or a blank break between neighbouring windows rules out a
         # shared frame, even when most of the combined bay contains rails.
