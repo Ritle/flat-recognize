@@ -107,6 +107,10 @@ class InteriorWindowFilterTests(unittest.TestCase):
         shape = Polygon([(10, 10), (190, 10), (190, 190), (10, 190)])
         with patch("filter_interior_windows_v2.wall_jamb_support", return_value=[0, 0]):
             self.assertEqual(no_jamb_unconfirmed_windows([facade, door_sourced], shape), [])
+            nearby = [{"polygon": list(box(30, 20, 150, 100).exterior.coords)}]
+            distant = [{"polygon": list(box(30, 70, 150, 150).exterior.coords)}]
+            self.assertEqual(no_jamb_unconfirmed_windows([facade], shape, nearby), [])
+            self.assertEqual([w["id"] for w in no_jamb_unconfirmed_windows([facade], shape, distant)], [1])
 
     def test_exterior_one_sided_window_is_kept_for_incomplete_facade_jamb(self):
         facade = window(1, 70, 10, 110, 16)

@@ -110,9 +110,7 @@ def duplicate_window_edge_strips(windows):
             if thin_index == broad_index or thin_index in rejected:
                 continue
             bx1, by1, bx2, by2, broad_length, broad_width, broad_orientation = broad
-            if (orientation != broad_orientation or thin_width <= 0
-                    or thin_width > broad_width * .4
-                    or thin_length > broad_length * 1.05):
+            if orientation != broad_orientation or thin_width <= 0 or thin_length > broad_length * 1.05:
                 continue
             if orientation == "horizontal":
                 overlap = max(0.0, min(tx2, bx2) - max(tx1, bx1))
@@ -120,7 +118,15 @@ def duplicate_window_edge_strips(windows):
             else:
                 overlap = max(0.0, min(ty2, by2) - max(ty1, by1))
                 offset = abs((tx1 + tx2 - bx1 - bx2) / 2)
-            if overlap < thin_length * .9 or offset > broad_width / 2 + 2:
+            frame = windows[broad_index].get("classification", {})
+            other = windows[thin_index].get("classification", {})
+            inside_frame = (frame.get("method") == "parallel_glazing_rails"
+                            and (frame.get("evidence") or {}).get("frame_bbox")
+                            and other.get("method") == "jamb_leaf_and_arc" and not other.get("evidence")
+                            and min(tx1 - bx1, ty1 - by1, bx2 - tx2, by2 - ty2) >= -1
+                            and thin_length >= broad_length * .5)
+            if ((not inside_frame and thin_width > broad_width * .4)
+                    or overlap < thin_length * .9 or offset > broad_width / 2 + 2):
                 continue
             rejected[thin_index] = {"parent_id": windows[broad_index]["id"],
                                     "axial_overlap_ratio": round(overlap / thin_length, 3),
@@ -304,9 +310,52 @@ def classify_opening_with_leaf(gray, opening, walls):
     return ("door", evidence) if evidence is not None else ("window", None)
 
 
+def thin_glazing_frame(opening, gray, walls):
+    """Measure a fragmented thin frame from parallel ink strokes bounded by solid jambs."""
+    x0, y0, x1, y1, length, thickness, orientation = opening_geometry(opening)
+    if (opening.get("source_class") != "window" or not 3 <= thickness <= 10
+            or length < max(24, 5 * thickness)
+            or Polygon(opening["outer"]).area > .65 * length * thickness
+            or min(wall_jamb_support(*opening_axis(opening), walls)) < 2):
+        return None
+    vertical = orientation == "vertical"
+    raster = gray.T if vertical else gray
+    lo, hi, bottom, top = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+    middle = raster[:, math.ceil(lo + length * .1):int(hi - length * .1)].astype(np.int16)
+    rails = []
+    for pos in range(max(2, math.floor(bottom) - 1), min(len(raster) - 2, math.ceil(top) + 2)):
+        stroke = middle[pos]
+        left, right = middle[pos-2:pos].max(axis=0), middle[pos+1:pos+3].max(axis=0)
+        if ((stroke < 200) & (stroke + 15 < left) & (stroke + 15 < right)
+                & (stroke <= middle[pos-1]) & (stroke < middle[pos+1])).mean() >= .8:
+            rails.append(pos)
+    if len(rails) != 3 or min(np.diff(rails)) < 2:
+        return None
+    lower, upper = rails[0], rails[-1]
+    middle_pos = round((lo + hi) / 2)
+    margin = math.ceil(length * .2)
+    start, stop = max(0, math.floor(lo) - margin), min(raster.shape[1], math.ceil(hi) + margin + 1)
+    caps = (raster[lower+1:upper, start:stop] < 80).mean(axis=0) >= .7
+    runs = np.flatnonzero(np.diff(np.r_[False, caps, False])).reshape(-1, 2) + start
+    before = [end for begin, end in runs if end - begin >= 3 and end <= middle_pos]
+    after = [begin for begin, end in runs if end - begin >= 3 and begin > middle_pos]
+    if not before or not after:
+        return None
+    a, b = int(before[-1]), int(after[0])
+    if max(abs(a - lo), abs(b - hi)) > margin or caps[a-start:b-start].mean() > .1:
+        return None
+    return [lower, a, upper, b] if vertical else [a, lower, b, upper]
+
+
 def narrow_irregular_window(opening, gray, walls):
     """Refit a fragmented window mask only to a unique ruled strip between solid jambs."""
     x0, y0, x1, y1, length, thickness, orientation = opening_geometry(opening)
+    frame = thin_glazing_frame(opening, gray, walls)
+    if frame is not None:
+        set_ruled_window_bounds(opening, frame)
+        opening["classification"].update(method="parallel_glazing_rails", requires_review=False)
+        opening["classification"]["evidence"]["glazing_rail"] = True
+        return
     if (opening.get("source_class") != "window" or thickness < 16 or length < 35
             or thickness > length / 2 or thickness < length / 5
             or Polygon(opening["outer"]).area > length * thickness * .55):
@@ -347,13 +396,17 @@ def narrow_irregular_window(opening, gray, walls):
         if all(walls.covers(Point(p)) for p in jambs):
             bays.append([low, a, high, b] if vertical else [a, low, b, high])
     if len(bays) == 1:
-        x0, y0, x1, y1 = bays[0]
-        opening["classification"].update(method="ruled_window_between_jambs", requires_review=True,
-                                         evidence={"source_outer": opening["outer"], "frame_bbox": bays[0]})
-        span, depth = sorted((x1 - x0, y1 - y0), reverse=True)
-        opening.update(outer=[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], bbox=bays[0], holes=[],
-                       center=[(x0 + x1) / 2, (y0 + y1) / 2], length=span,
-                       thickness=depth, aspect_ratio=round(span / depth, 2))
+        set_ruled_window_bounds(opening, bays[0])
+
+
+def set_ruled_window_bounds(opening, frame):
+    x0, y0, x1, y1 = frame
+    opening["classification"].update(method="ruled_window_between_jambs", requires_review=True,
+                                     evidence={"source_outer": opening["outer"], "frame_bbox": frame})
+    span, depth = sorted((x1 - x0, y1 - y0), reverse=True)
+    opening.update(outer=[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], bbox=frame, holes=[],
+                   center=[(x0 + x1) / 2, (y0 + y1) / 2], length=span,
+                   thickness=depth, aspect_ratio=round(span / depth, 2))
 
 
 def classify_openings(data, rgb):

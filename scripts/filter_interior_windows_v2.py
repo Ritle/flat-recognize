@@ -247,10 +247,11 @@ def one_sided_unconfirmed_windows(windows, wall_shapes):
     return candidates
 
 
-def no_jamb_unconfirmed_windows(windows, wall_shapes):
+def no_jamb_unconfirmed_windows(windows, wall_shapes, rooms=()):
     """Keep model-window fragments without either wall continuation for review."""
     candidates = []
     exterior = wall_shapes.convex_hull.boundary if not wall_shapes.is_empty else None
+    room_faces = [Polygon(room["polygon"]) for room in rooms]
     for window in windows:
         classification = window.get("classification") or {}
         if (window.get("source_class") != "window"
@@ -261,7 +262,11 @@ def no_jamb_unconfirmed_windows(windows, wall_shapes):
         if support != [0, 0]:
             continue
         center = Point((start + end) / 2)
-        if exterior is not None and exterior.distance(center) <= max(12, width * 1.5):
+        # A detached label can lie on the hull of the segmentation. Keep the
+        # facade exemption if a room reaches the bay or no rooms are available.
+        remote = room_faces and all(face.distance(center) > max(24, 2.5 * width)
+                                    for face in room_faces)
+        if exterior is not None and exterior.distance(center) <= max(12, width * 1.5) and not remote:
             continue
         candidates.append({"id": window.get("id"), "bbox": window.get("bbox"),
                            "paired_with": None, "jamb_support": support,
@@ -470,7 +475,7 @@ def filter_interior_windows(classified, rooms, rgb):
     already_demoted.update(item["id"] for item in one_sided)
     no_jamb = no_jamb_unconfirmed_windows(
         [window for window in filtered_classified.get("windows", [])
-         if window.get("id") not in already_demoted], wall_shapes)
+         if window.get("id") not in already_demoted], wall_shapes, filtered_rooms.get("rooms", []))
     already_demoted.update(item["id"] for item in no_jamb)
     detached = detached_interior_windows(
         [window for window in filtered_classified.get("windows", [])

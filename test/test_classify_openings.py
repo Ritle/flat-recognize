@@ -37,6 +37,28 @@ def fixture(arc=True, leaf=True):
 
 
 class ClassifyOpeningsTests(unittest.TestCase):
+    def test_fragmented_thin_pane_is_measured_and_its_partial_mask_is_removed(self):
+        data, _ = fixture(leaf=False, arc=False)
+        gray = np.full((240, 240), 255, np.uint8)
+        gray[96:105, 40:101] = gray[96:105, 160:221] = 0
+        gray[[97, 100, 103], 101:160] = 120
+        fragment = [[102, 97], [158, 97], [158, 103]]
+        partial = [[119, 97], [158, 97], [158, 103], [119, 103]]
+        data["openings"] = [{"outer": fragment, "source_class": "window"},
+                            {"outer": partial, "source_class": "door"}]
+        result = classify_openings(data, np.repeat(gray[:, :, None], 3, axis=2))
+        self.assertEqual([w["bbox"] for w in result["windows"]], [[101, 97, 160, 103]])
+        self.assertEqual(result["rejected_openings"][0]["classification"]["rejection"]["parent_id"], 0)
+        for missing in ("rail", "jamb"):
+            pixels = gray.copy()
+            if missing == "rail":
+                pixels[100, 101:160] = 255
+            else:
+                pixels[96:105, 160:221] = 255
+            opening = dict(data["openings"][0], classification={})
+            narrow_irregular_window(opening, pixels, structural_union(data["walls"]))
+            self.assertEqual(opening["outer"], fragment)
+
     def test_irregular_window_requires_unique_ruled_strip_and_both_wall_ends(self):
         raster = np.full((110, 130), 255, np.uint8)
         raster[30:40, 10:20] = raster[30:40, 101:110] = 110
