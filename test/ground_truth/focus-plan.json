@@ -18,6 +18,7 @@
     "rooms": "geometry",
     "doors": "geometry",
     "windows": "geometry",
+    "passages": "geometry",
     "walls": "geometry"
   },
   "annotation_regions": {
@@ -84,6 +85,7 @@
       ]
     ],
     "doors": [
+      [285, 217, 320, 231],
       [
         220,
         125,
@@ -145,6 +147,7 @@
         397
       ]
     ],
+    "passages": [[340, 154, 510, 168]],
     "windows": [
       [
         106,
@@ -508,6 +511,11 @@
   ],
   "doors": [
     {
+      "id": "hall-south",
+      "span": [[292.5, 224], [312.5, 224]],
+      "jamb_tolerance_px": 0.5
+    },
+    {
       "id": "bedroom-nw",
       "span": [
         [
@@ -623,6 +631,18 @@
           392
         ]
       ]
+    }
+  ],
+  "passages": [
+    {
+      "id": "fireplace-west",
+      "span": [[357.5, 161], [385.5, 161]],
+      "jamb_tolerance_px": 0.5
+    },
+    {
+      "id": "fireplace-east",
+      "span": [[465.5, 161], [493.5, 161]],
+      "jamb_tolerance_px": 0.5
     }
   ],
   "windows": [
@@ -775,7 +795,7 @@
   ],
   "excluded": {
     "terrace": "User excludes all terraces/verandas and their railings from output",
-    "portals": "hall to living and kitchen to living",
+    "portals": "Hall to living excluded. The two kitchen-to-living passages beside the fireplace are annotated.",
     "columns": [
       [
         400,

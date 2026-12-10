@@ -19,7 +19,8 @@ from shapely.affinity import affine_transform
 from shapely.geometry import LineString, Polygon, box as shapely_box
 from shapely.ops import unary_union
 
-CATEGORIES = ("rooms", "walls", "doors", "windows", "junctions")
+OPENING_TYPES = {"doorItem": "doors", "windowItem": "windows", "wallOpening": "passages"}
+CATEGORIES = ("rooms", "walls", *OPENING_TYPES.values(), "junctions")
 
 
 def load_json(path):
@@ -216,6 +217,12 @@ def angle_difference(a, b):
     return min(difference, 180 - difference)
 
 
+def jamb_error(expected_span, span):
+    """Largest endpoint displacement under the better of the two wall directions."""
+    return min(max(math.dist(a, b) for a, b in zip(expected_span, ordered))
+               for ordered in (span, span[::-1]))
+
+
 def opening_scores(expected, predicted, tolerance):
     maximum_angle = tolerance.get("opening_angle_deg", 25)
     minimum_length_ratio = tolerance.get("opening_length_ratio", 0.45)
@@ -233,6 +240,9 @@ def opening_scores(expected, predicted, tolerance):
             angle_delta = angle_difference(angle, truth_angle)
             if distance > distance_limit or angle_delta > maximum_angle \
                     or length_ratio < minimum_length_ratio:
+                continue
+            if ("jamb_tolerance_px" in truth and
+                    jamb_error(truth["span"], span) > truth["jamb_tolerance_px"]):
                 continue
             score = (1 - distance / distance_limit) * (1 - angle_delta / 180) * length_ratio
             scores.append((score, i, j))
@@ -256,6 +266,9 @@ def evaluate_openings(expected, predicted, tolerance):
             "length_error_px": round(abs(length - truth_length), 2),
             "angle_error_deg": round(angle_difference(angle, truth_angle), 2),
         })
+        if "jamb_tolerance_px" in expected[i]:
+            error = jamb_error(expected[i]["span"], prediction_span(predicted[j]))
+            result["matches"][-1]["max_jamb_error_px"] = round(error, 4)
     return result
 
 
@@ -263,7 +276,7 @@ def exported_openings(project, geometry):
     """Measure actual element spans from their carrier, position and size."""
     if geometry.get("adapter") != "polygon":
         raise ValueError("Export opening evaluation needs polygon adapter coordinates")
-    result = {"doors": [], "windows": []}
+    result = {kind: [] for kind in OPENING_TYPES.values()}
     try:
         transform = geometry["pixel_to_world"]
         sx, sy = float(transform["scale_x"]), float(transform["scale_y"])
@@ -272,7 +285,7 @@ def exported_openings(project, geometry):
             raise ValueError("Invalid pixel-to-world transform")
         level = project["levels"][0]
         elements = [item for item in level.get("elements", [])
-                    if item.get("type") in ("doorItem", "windowItem")]
+                    if item.get("type") in OPENING_TYPES]
         if not elements:
             return result
         nodes = {item["uuid"]: item for item in level["connectors"]}
@@ -292,7 +305,7 @@ def exported_openings(project, geometry):
             cx, cy = ax + (bx - ax) * position / 100, ay + (by - ay) * position / 100
             span = [[(cx + sign * ux * width / 2 - ox) / sx,
                      (cy + sign * uy * width / 2 - oy) / sy] for sign in (-1, 1)]
-            category = "doors" if element["type"] == "doorItem" else "windows"
+            category = OPENING_TYPES[element["type"]]
             result[category].append({"id": element["uuid"], "span": span,
                 "thickness_px": thickness / (sx * sy * math.hypot(ux / sx, uy / sy))})
         return result
@@ -416,8 +429,8 @@ def validate_ground_truth(data):
     if unknown:
         raise ValueError(f"Unknown coverage categories: {sorted(unknown)}")
     regions = data.get("annotation_regions", {})
-    if not isinstance(regions, dict) or set(regions) - {"rooms", "walls", "doors", "windows"}:
-        raise ValueError("annotation_regions supports only rooms, walls, doors and windows")
+    if not isinstance(regions, dict) or set(regions) - {"rooms", "walls", *OPENING_TYPES.values()}:
+        raise ValueError("annotation_regions supports only rooms, walls and openings")
     for category, boxes in regions.items():
         if coverage.get(category) != "geometry" or not isinstance(boxes, list) or not boxes:
             raise ValueError(f"annotation_regions.{category} needs geometry coverage and boxes")
@@ -478,7 +491,12 @@ def validate_ground_truth(data):
                     shape = wall_shape(item)
                     if shape.difference(annotated).area > shape.area * .01:
                         raise ValueError(f"{label} is outside annotation_regions")
-            elif category in ("doors", "windows"):
+            elif category in OPENING_TYPES.values():
+                if "jamb_tolerance_px" in item:
+                    limit = item["jamb_tolerance_px"]
+                    if (not isinstance(limit, (int, float)) or isinstance(limit, bool)
+                            or not math.isfinite(limit) or limit < 0):
+                        raise ValueError(f"{label}.jamb_tolerance_px must be finite and nonnegative")
                 span = item.get("span")
                 if not isinstance(span, list) or len(span) != 2:
                     raise ValueError(f"{label}.span needs exactly two points")
@@ -547,7 +565,7 @@ def evaluate(ground_truth, recognition):
                 "coverage": "geometry", **evaluate_walls(
                     ground_truth[category], predicted,
                     ground_truth.get("annotation_regions", {}).get(category))}
-        elif category in ("doors", "windows"):
+        elif category in OPENING_TYPES.values():
             regions = ground_truth.get("annotation_regions", {}).get(category)
             if regions:
                 indices = []
@@ -603,7 +621,7 @@ def evaluate_files(ground_truth_path, recognition_path, image_path=None,
     if project_path is not None:
         project, geometry = load_json(project_path), load_json(geometry_path)
         coverage = ground_truth.get("coverage", {})
-        opening_coverage = {key: coverage[key] for key in ("doors", "windows") if key in coverage}
+        opening_coverage = {key: coverage[key] for key in OPENING_TYPES.values() if key in coverage}
         export_truth = {**ground_truth, "coverage": opening_coverage,
                         "annotation_regions": {key: value for key, value in
                             ground_truth.get("annotation_regions", {}).items()

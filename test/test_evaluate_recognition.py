@@ -57,7 +57,7 @@ class EvaluateRecognitionTests(unittest.TestCase):
         }
         result = evaluate(truth, recognition)
         self.assertTrue(result["all_annotated_counts_exact"])
-        self.assertEqual(result["unannotated"], ["walls", "windows", "junctions"])
+        self.assertEqual(result["unannotated"], ["walls", "windows", "passages", "junctions"])
 
     def test_exact_geometry_scores_one(self):
         truth = {

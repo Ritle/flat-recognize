@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 
 from audit_project_opening_holes import audit_project_opening_holes
-from evaluate_recognition import evaluate
+from evaluate_recognition import OPENING_TYPES, evaluate
 
 
 def graph_export_geometry(project, report, image):
@@ -28,21 +28,21 @@ def graph_export_geometry(project, report, image):
     data=dict(meta=dict(width=image['width'],height=image['height']),
               rooms=[dict(polygon=[points[c] for c in a['connectors']]) for a in level['areas']],doors=[],windows=[],passages=[])
     for item in level['elements']:
-        if item['type'] not in ('doorItem','windowItem','wallOpening'):continue
+        if item['type'] not in OPENING_TYPES:continue
         wall=item['wall'];a,b=edges[wall['uuid']];dx,dy=b[0]-a[0],b[1]-a[1]
         length=math.hypot(dx,dy)
         if length<=0:raise ValueError('Zero-length wall')
         ux,uy=dx/length,dy/length;center=length*wall['position']/100
         xs=[v['x']*100/scale for v in wall['holeShape']]
         span=[[a[0]+ux*(center+offset),a[1]+uy*(center+offset)] for offset in (min(xs),max(xs))]
-        kind={'doorItem':'doors','windowItem':'windows','wallOpening':'passages'}[item['type']]
+        kind=OPENING_TYPES[item['type']]
         data[kind].append(dict(id=item['uuid'],span=span))
     return data
 
 
 def evaluate_graph_export(ground_truth,project,report):
     truth=dict(ground_truth)
-    truth['coverage']={k:v for k,v in ground_truth.get('coverage',{}).items() if k in ('rooms','doors','windows')}
+    truth['coverage']={k:v for k,v in ground_truth.get('coverage',{}).items() if k == 'rooms' or k in OPENING_TYPES.values()}
     truth['annotation_regions']={k:v for k,v in ground_truth.get('annotation_regions',{}).items() if k in truth['coverage']}
     result=evaluate(truth,graph_export_geometry(project,report,truth['image']))
     result['interpretation']='Graph export areas and actual hole shapes; partial ground truth is not full-plan accuracy.'
