@@ -164,6 +164,50 @@ class GraphExportTest(unittest.TestCase):
         review["vertical"] = []
         self.assertTrue(verify()["rooms"][0]["uncertain"])
 
+    def test_paired_rails_require_the_matching_partition_decision_and_current_raster(self):
+        image = np.full((80, 110, 3), 250, np.uint8)
+        image[27:34, 10:91] = 45
+        image[27:34, 41:60] = 250
+        for start, stop in ((17,32),(68,83)):
+            image[27:34, start:stop] = 250
+            image[28, start:stop] = image[32, start:stop] = 45
+        for vertical in (False, True):
+            def point(x):
+                return (30, x) if vertical else (x, 30)
+
+            decision = dict(wall_choice="solid", image_sha256="plan", user_statement="solid wall",
+                            partition_fingerprint="fixture")
+            door = dict(kind="doors", source="reviewed_solid_partition", measured_jambs=True,
+                        opening_id="reviewed-partition-door-fixture", review=decision,
+                        span=[point(10),point(90)], clear_span=[point(40.5),point(59.5)])
+            run = [[30, 10, 90]]
+            review = dict(horizontal=[] if vertical else run, vertical=run if vertical else [], image_sha256="plan")
+            segment = dict(uuid="wall", start=0, end=1, thickness=6)
+
+            def audit(rgb):
+                report = dict(pixel_to_world={"scale": 1}, rooms=[],
+                              bindings={"doors": [dict(wall_uuid="wall", source=door)]})
+                audit_room_boundaries(rgb.transpose(1,0,2) if vertical else rgb, review,
+                                      [LineString(door["span"])], [segment], [], report)
+                return report
+
+            with self.subTest(vertical=vertical):
+                checked = audit(image)
+                self.assertFalse(checked["wall_boundary_checks"]["wall"])
+                self.assertEqual(len(checked["verified_partition_panels"]["wall"]["panels"]), 2)
+                for data, key, wrong in ((decision, "image_sha256", "other"), (decision, "wall_choice", "undecided"),
+                                         (door, "opening_id", "another-door"), (door, "measured_jambs", False)):
+                    original = data[key]
+                    data[key] = wrong
+                    self.assertTrue(audit(image)["wall_boundary_checks"]["wall"])
+                    data[key] = original
+                broken = image.copy()
+                broken[28,17] = 250  # A break at the end of one rail outside the detector's inner sample.
+                self.assertTrue(audit(broken)["wall_boundary_checks"]["wall"])
+                broken = image.copy()
+                broken[27:34,41:60] = 45  # The measured cut has disappeared.
+                self.assertTrue(audit(broken)["wall_boundary_checks"]["wall"])
+
     def test_short_lighter_wall_fill_requires_continuous_rims_and_two_solid_anchors(self):
         ink = np.full((42, 75), 245, np.uint8)
         ink[17:24, 10:61] = 65

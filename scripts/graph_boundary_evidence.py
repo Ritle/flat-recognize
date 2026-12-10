@@ -3,6 +3,7 @@
 import math
 
 import numpy as np
+from window_frame_evidence import narrow_frame_rails
 
 
 def reviewed_axis(line, runs):
@@ -44,20 +45,67 @@ def audit_room_boundaries(rgb, review, lines, segments, areas, report):
         continuations[low, along, width, 1] = min((a for a, _ in cuts), default=high[along])
         continuations[high, along, width, -1] = max((b for _, b in cuts), default=low[along])
     evidence = {}
+    panel_checks = {}
     by_cycle_edge = {}
     for segment, line in zip(segments, lines):
         uid = segment["uuid"]
         by_cycle_edge[frozenset((segment["start"], segment["end"]))] = uid
         evidence[uid] = check_wall(line, segment["thickness"] / scale, ink, runs, holes.get(uid, []),
                                    continuations)
+        panels = reviewed_partition_panels(ink, line, segment["thickness"] / scale,
+                                          holes.get(uid, []), evidence[uid], review.get("image_sha256"))
+        if panels:
+            panel_checks[uid] = panels
+            evidence[uid] = []
 
     report["wall_boundary_checks"] = evidence
+    if panel_checks:
+        report["verified_partition_panels"] = panel_checks
     for room, area in zip(report["rooms"], areas):
         cycle = area["connectors"]
         edges = [by_cycle_edge[frozenset((a, b))] for a, b in zip(cycle, cycle[1:] + cycle[:1])]
         gaps = [gap for uid in edges for gap in evidence[uid]]
         room["boundary_check"] = {"wall_uuids": edges, "unsupported_spans": gaps}
         room["uncertain"] = bool(gaps)
+
+
+def reviewed_partition_panels(ink, line, thickness, holes, gaps, image_sha256):
+    """Recheck the two drawn panels of an explicitly reviewed wall at its bound door."""
+    if (len(holes) != 1 or len(gaps) != 2 or not image_sha256
+            or any(gap["reason"] != "wall_band_unverified" for gap in gaps)):
+        return None
+    door = holes[0]
+    decision = door.get("review") or {}
+    fingerprint = decision.get("partition_fingerprint")
+    if (door.get("source") != "reviewed_solid_partition" or door.get("kind") != "doors"
+            or not door.get("measured_jambs") or decision.get("wall_choice") != "solid"
+            or not decision.get("user_statement") or decision.get("image_sha256") != image_sha256
+            or not fingerprint or door.get("opening_id") != f"reviewed-partition-door-{fingerprint}"):
+        return None
+    a, b = line.coords
+    along = 0 if a[1] == b[1] else 1
+    normal = a[1-along]
+    carrier = sorted(p[along] for p in door["span"])
+    jambs = sorted(p[along] for p in door["clear_span"])
+    raster = ink.T if along else ink
+    panels = []
+    for gap, (low, high) in zip(gaps, ((carrier[0], jambs[0]), (jambs[1], carrier[1]))):
+        first, last = (int(p[along]) for p in gap["span"])
+        if not low < first < last < high:
+            return None
+        rails = narrow_frame_rails(raster, (first, normal), (last, normal), thickness)
+        if not rails:
+            return None
+        # The detector samples inside the span. Require the two outer strokes to
+        # continue to the solid wall at both ends, including the unsampled tips.
+        offsets = rails["rail_offsets_px"]
+        rows = [round(normal + offset) for offset in (offsets[0], offsets[-1])]
+        if (first < 1 or last+1 >= raster.shape[1]
+                or np.any(raster[rows, first-1:last+2] >= 140)):
+            return None
+        panels.append(dict(span=gap["span"], rail_offsets_px=offsets))
+    return dict(image_sha256=image_sha256, partition_fingerprint=fingerprint,
+                clear_span=door["clear_span"], panels=panels)
 
 
 def visible_jambs(profile, first, last):
