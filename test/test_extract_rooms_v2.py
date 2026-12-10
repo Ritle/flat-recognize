@@ -461,6 +461,20 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(retained, [weak])
         self.assertEqual(rejected, [redundant])
 
+    def test_line_between_stubs_only_separates_a_room_if_it_has_depth(self):
+        for depth, should_keep in [(37, False), (80, True)]:
+            with self.subTest(depth=depth):
+                walls = np.zeros((200, 220), np.uint8)
+                cv2.rectangle(walls, (10, 10), (210, 190), 255, 8)
+                for x in (80, 140):
+                    cv2.line(walls, (x, 10), (x, depth), 255, 8)
+                line = {"start": [80, depth], "end": [140, depth],
+                        "width": 12, "evidence": "raster_line"}
+                retained, rejected = prune_redundant_weak_closures(
+                    walls, walls, np.zeros_like(walls), [line])
+                self.assertEqual(retained, [line] if should_keep else [])
+                self.assertEqual(rejected, [] if should_keep else [line])
+
     def test_oblique_leaf_needs_arc_before_it_closes_a_room(self):
         barrier = np.zeros((400, 400), dtype=np.uint8)
         gray = np.full_like(barrier, 255)

@@ -348,11 +348,12 @@ def apply_closures(barrier, closures):
 
 
 def prune_redundant_weak_closures(barrier, walls, inferred, candidates):
-    """Discard weak leaf closures only when removing them preserves the rooms."""
+    """Discard weak closures that preserve rooms or only enclose a narrow sliver."""
     retained = list(candidates)
     rejected = []
     for candidate in candidates:
-        if not candidate.get("partial_jamb_leaf_unconfirmed"):
+        line_only = candidate.get("evidence") == "raster_line"
+        if not line_only and not candidate.get("partial_jamb_leaf_unconfirmed"):
             continue
         full_barrier, full_additions = apply_closures(barrier, retained)
         full_rooms, full_info = room_candidates(full_barrier, walls, inferred | full_additions)
@@ -360,11 +361,26 @@ def prune_redundant_weak_closures(barrier, walls, inferred, candidates):
         reduced_barrier, reduced_additions = apply_closures(barrier, remaining)
         reduced_rooms, reduced_info = room_candidates(
             reduced_barrier, walls, inferred | reduced_additions)
-        if (len(reduced_rooms) >= len(full_rooms)
-                and preserves_existing_rooms(full_rooms, reduced_rooms)
+        protected = full_rooms
+        ignored_area = 0
+        if line_only:
+            span = LineString([candidate["start"], candidate["end"]])
+            width = candidate["width"]
+            protected = []
+            for room in full_rooms:
+                x0, y0, x1, y1 = room["bbox"]
+                narrow = min(x1-x0, y1-y0) <= 2 * width
+                nearby = span.distance(Polygon(room["polygon"])) <= width
+                if (room["uncertain"] and narrow and nearby
+                        and room["area_px"] <= 3 * width * span.length):
+                    ignored_area += room["area_px"]
+                else:
+                    protected.append(room)
+        if (len(reduced_rooms) >= len(protected)
+                and preserves_existing_rooms(protected, reduced_rooms)
                 and reduced_info["outside_fraction_in_structure"]
                 <= full_info["outside_fraction_in_structure"] + .02
-                and reduced_info["interior_area_px"] >= full_info["interior_area_px"] * .98):
+                and reduced_info["interior_area_px"] >= (full_info["interior_area_px"] - ignored_area) * .98):
             retained = remaining
             rejected.append(candidate)
     return retained, rejected
