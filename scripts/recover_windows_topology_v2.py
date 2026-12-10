@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from area_label_evidence import raised_unit_patch, repeated_in_room_interiors
 from classify_openings import opening_axis, structural_union
 from door_leaf_evidence import wall_jamb_support
 from extract_rooms_v2 import extract_rooms, known_opening_barrier, leak_measurement_bbox, wall_mask
@@ -333,27 +334,51 @@ def recover_windows(prediction, classified, rgb):
                 [o for o in result.get("topology_only_openings", []) if o.get("topology_mask_use") is not False])
     marks = []
     bounds = leak_measurement_bbox(walls, gray, known_opening_barrier(walls, openings), marks)
-    if not marks:
+    patches = {}
+    for window in weak:
+        if window.get("source_class") == "window":
+            patch = raised_unit_patch(gray, window)
+            if patch:
+                patches[window["id"]] = patch
+    if not marks and not patches:
         return result, report
     supports = structural_union(result.get("walls", []))
     matches = {}
+    before = None
     for window in weak:
+        uid = window["id"]
         mark = next((end for end in marks if dimension_tick(gray, window["bbox"], end, bounds)), None)
-        if mark and min(wall_jamb_support(*opening_axis(window), supports)) == 0:
-            matches[window["id"]] = mark
+        if not mark and uid not in patches:
+            continue
+        jambs = wall_jamb_support(*opening_axis(window), supports)
+        if mark and min(jambs) == 0:
+            matches[uid] = ("dimension_endpoint", mark)
+        elif uid in patches and jambs == [0, 0] and not raster_frame_axis(gray, window):
+            if before is None:
+                before, _, _ = extract_rooms(result, rgb)
+            refs = repeated_in_room_interiors(gray, patches[uid], before["rooms"])
+            if len(refs) >= 2:
+                matches[uid] = ("repeated_area_unit", {"bbox": patches[uid], "references": refs})
     if not matches:
         return result, report
     trial = copy.deepcopy(result)
     for window in trial["windows"]:
         if window.get("id") in matches:
-            window.update(reject_reason=["dimension_endpoint"], dimension_endpoint=matches[window["id"]])
+            reason, evidence = matches[window["id"]]
+            window["reject_reason"] = [reason]
+            window[reason] = evidence
             trial.setdefault("rejected_openings", []).append(window)
     for key in ("windows", "openings"):
         trial[key] = [o for o in trial.get(key, []) if o.get("id") not in matches]
-    before, _, _ = extract_rooms(result, rgb)
+    if before is None:
+        before, _, _ = extract_rooms(result, rgb)
     after, _, _ = extract_rooms(trial, rgb)
     if before["rooms"] and before["rooms"] == after["rooms"]:
-        report["rejected_dimension_endpoints"] = sorted(matches)
+        for reason, key in (("dimension_endpoint", "rejected_dimension_endpoints"),
+                            ("repeated_area_unit", "rejected_area_labels")):
+            ids = sorted(uid for uid, (kind, _) in matches.items() if kind == reason)
+            if ids:
+                report[key] = ids
         return trial, report
     return result, report
 

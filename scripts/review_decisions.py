@@ -143,9 +143,10 @@ def apply_review_decisions(classified, decisions, source_sha256):
     data = copy.deepcopy(classified)
     topology_only = data.get("topology_only_openings", [])
     unconfirmed = data.get("unconfirmed_openings", [])
-    # Older saved answers can identify a now-rejected dimension tick by its original polygon.
+    # Older saved answers can identify rejected annotations by their original polygon.
     inactive = topology_only + unconfirmed + [item for item in data.get("rejected_openings", [])
-                                             if item.get("reject_reason") == ["dimension_endpoint"]]
+                                             if item.get("reject_reason") in
+                                             (["dimension_endpoint"], ["repeated_area_unit"])]
     openings = data.get("doors", []) + data.get("windows", []) + data.get("passages", []) + inactive
     by_id = {opening.get("id"): opening for opening in openings}
     if len(by_id) != len(openings):
@@ -169,7 +170,7 @@ def apply_review_decisions(classified, decisions, source_sha256):
     rejected[:] = [opening for opening in rejected if opening.get("id") not in selected]
     for uid, choice in selected.items():
         opening = by_id[uid]
-        if opening.get("reject_reason") == ["dimension_endpoint"]:
+        if opening.get("reject_reason") in (["dimension_endpoint"], ["repeated_area_unit"]):
             opening.pop("reject_reason")
         previous = copy.deepcopy(opening.get("classification"))
         opening["type"] = choice

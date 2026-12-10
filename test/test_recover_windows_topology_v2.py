@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from recover_windows_topology_v2 import (eligible_candidates, preserve_rooms,
                                          raster_frame_axis, recover_windows)
+from area_label_evidence import raised_unit_patch, repeated_in_room_interiors
 
 
 def candidate(uid, x1, x2, thickness=24):
@@ -89,6 +90,38 @@ class TopologyWindowRecoveryTests(unittest.TestCase):
 
         gray[56, 20:141] = 0
         self.assertIsNone(raster_frame_axis(gray, opening))
+
+    def test_area_unit_requires_a_raised_glyph_and_independent_interior_matches(self):
+        gray = np.full((120, 200), 250, np.uint8)
+        glyph = gray[85:99, 50:66]
+        glyph[5:13, 1:3] = 50
+        glyph[5:13, 7:9] = 50
+        glyph[5:7, 1:9] = 50
+        glyph[1:3, 10:15] = 50
+        glyph[2:6, 13:15] = 50
+        gray[30:44, 30:46] = glyph
+        gray[30:44, 130:146] = glyph
+        window = {"bbox": [50, 85, 67, 99], "outer": room(50, 85, 67, 99)["polygon"]}
+        regions = [dict(room(x, 10, x+75, 70), id=i) for i, x in enumerate((5, 105))]
+        patch = raised_unit_patch(gray, window)
+        self.assertIsNotNone(patch)
+        self.assertEqual([r["room_id"] for r in repeated_in_room_interiors(gray, patch, regions)], [0, 1])
+        meta = {"width": 200, "height": 120}
+        window.update(id=7, type="window", source_class="window",
+                      classification={"method": "jamb_leaf_and_arc", "confirmed": False})
+        walls = [{"outer": room(x-4, 6, x+79, 74)["polygon"], "holes": [region["polygon"]]}
+                 for x, region in zip((5, 105), regions)]
+        classified = {"meta": meta, "walls": walls, "openings": [window], "windows": [window]}
+        result, report = recover_windows({"meta": meta}, classified, np.repeat(gray[:, :, None], 3, axis=2))
+        self.assertEqual(report["rejected_area_labels"], [7])
+        self.assertFalse(result["windows"])
+        self.assertEqual(result["rejected_openings"][0]["reject_reason"], ["repeated_area_unit"])
+        gray[30:44, 130:146] = 250
+        self.assertEqual(len(repeated_in_room_interiors(gray, patch, regions)), 1)
+        regions.append(dict(room(43, 82, 87, 107), id=2))
+        self.assertFalse(repeated_in_room_interiors(gray, patch, regions))
+        gray[98, 50:68] = 40  # A stroke traversing the bay disqualifies this as isolated text.
+        self.assertIsNone(raised_unit_patch(gray, window))
 
     def test_clear_bay_with_two_jambs_narrows_wide_segmentation_extent(self):
         gray = np.full((100, 160), 255, dtype=np.uint8)

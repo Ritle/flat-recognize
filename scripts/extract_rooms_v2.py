@@ -982,7 +982,8 @@ def extract_rooms(data, rgb):
         (opening.get("classification") or {}).get("method") not in
         ("user_ignored", "merged_window_fragment", "rejected_duplicate_window_edge_strip")
         and not {"duplicate_parallel_window_layer", "one_sided_window_endcap",
-                 "one_sided_unconfirmed_window", "no_jamb_unconfirmed_window", "dimension_endpoint"}.intersection(
+                 "one_sided_unconfirmed_window", "no_jamb_unconfirmed_window",
+                 "dimension_endpoint", "repeated_area_unit"}.intersection(
             opening.get("reject_reason", []))
         for opening in data.get("rejected_openings", []))
     if automatic_rejections:
