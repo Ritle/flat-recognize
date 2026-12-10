@@ -37,6 +37,37 @@ def fixture(arc=True, leaf=True):
 
 
 class ClassifyOpeningsTests(unittest.TestCase):
+    def test_complementary_weak_fragments_need_a_continuous_frame_between_outer_jambs(self):
+        data, _ = fixture(leaf=False, arc=False)
+        gray = np.full((240, 240), 255, np.uint8)
+        gray[96:105, 40:101] = gray[96:105, 160:221] = 0
+        gray[[97, 100, 103], 101:160] = 120
+        data["openings"] = [{"source_class": "door", "outer": [
+            [a, 97], [b, 97], [b, 103], [a, 103]]} for a, b in ((135, 159), (101, 129))]
+        for variant in ("horizontal", "vertical", "pier", "blank", "ambiguous"):
+            with self.subTest(variant=variant):
+                source, pixels = copy.deepcopy(data), gray.copy()
+                if variant == "vertical":
+                    pixels = pixels.T
+                    for item in source["walls"] + source["openings"]:
+                        item["outer"] = [point[::-1] for point in item["outer"]]
+                elif variant == "pier":
+                    pixels[96:105, 131:134] = 0
+                elif variant == "blank":
+                    pixels[96:105, 131:134] = 255
+                elif variant == "ambiguous":
+                    source["openings"].append(copy.deepcopy(source["openings"][0]))
+                result = classify_openings(source, np.repeat(pixels[:, :, None], 3, axis=2))
+                if variant in ("horizontal", "vertical"):
+                    frame = [97, 101, 103, 160] if variant == "vertical" else [101, 97, 160, 103]
+                    self.assertEqual([w["bbox"] for w in result["windows"]], [frame])
+                    self.assertEqual(result["openings"], result["windows"])
+                    self.assertEqual(result["windows"][0]["classification"]["evidence"]["fragment_ids"], [1, 0])
+                    self.assertEqual(result["rejected_openings"][0]["classification"]["rejection"]["parent_id"], 1)
+                else:
+                    self.assertEqual(len(result["windows"]), len(source["openings"]))
+                    self.assertFalse(result["rejected_openings"])
+
     def test_fragmented_thin_pane_is_measured_and_its_partial_mask_is_removed(self):
         data, _ = fixture(leaf=False, arc=False)
         gray = np.full((240, 240), 255, np.uint8)

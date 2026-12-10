@@ -2,6 +2,7 @@ import copy
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -319,8 +320,13 @@ def thin_glazing_frame(opening, gray, walls):
             or min(wall_jamb_support(*opening_axis(opening), walls)) < 2):
         return None
     vertical = orientation == "vertical"
-    raster = gray.T if vertical else gray
     lo, hi, bottom, top = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+    return measure_thin_frame(gray, lo, hi, bottom, top, vertical)
+
+
+def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False):
+    raster = gray.T if vertical else gray
+    length = hi - lo
     middle = raster[:, math.ceil(lo + length * .1):int(hi - length * .1)].astype(np.int16)
     rails = []
     for pos in range(max(2, math.floor(bottom) - 1), min(len(raster) - 2, math.ceil(top) + 2)):
@@ -344,7 +350,51 @@ def thin_glazing_frame(opening, gray, walls):
     a, b = int(before[-1]), int(after[0])
     if max(abs(a - lo), abs(b - hi)) > margin or caps[a-start:b-start].mean() > .1:
         return None
+    if continuous:
+        # A pier or a blank break between neighbouring windows rules out a
+        # shared frame, even when most of the combined bay contains rails.
+        strip = raster[lower:upper+1, a:b]
+        interrupted = (np.ptp(strip, axis=0) < 25) | caps[a-start:b-start]
+        if (a > lo + 2 or b < hi - 2
+                or np.any(interrupted[:-2] & interrupted[1:-1] & interrupted[2:])):
+            return None
     return [lower, a, upper, b] if vertical else [a, lower, b, upper]
+
+
+def split_window_frames(windows, gray, walls):
+    """Pair complementary partial detections only across a single continuous raster frame."""
+    starts, ends = [], []
+    for window in windows:
+        classification = window["classification"]
+        if (window.get("source_class") not in ("door", "window")
+                or classification["method"] != "jamb_leaf_and_arc" or classification["evidence"]):
+            continue
+        x0, y0, x1, y1, length, depth, orientation = opening_geometry(window)
+        if not 3 <= depth <= 10 or length < 2 * depth:
+            continue
+        vertical = orientation == "vertical"
+        bounds = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+        left, right = wall_jamb_support(*opening_axis(window), walls)
+        if left >= 2 and right < 2:
+            starts.append((vertical, bounds, window))
+        if right >= 2 and left < 2:
+            ends.append((vertical, bounds, window))
+
+    matches = []
+    for vertical, (a, b, low, high), first in starts:
+        for other_vertical, (c, d, low2, high2), second in ends:
+            if (vertical != other_vertical or not a < c or not b < d
+                    or max(abs(low-low2), abs(high-high2)) > 2
+                    or c-b > 2 * min(high-low, high2-low2)
+                    or d-a < max(24, 5 * (max(high, high2)-min(low, low2)))):
+                continue
+            frame = measure_thin_frame(gray, a, d, min(low, low2), max(high, high2),
+                                       vertical, continuous=True)
+            if frame is not None:
+                matches.append((first, second, frame))
+    uses = Counter(w["id"] for first, second, _ in matches for w in (first, second))
+    return [(first, second, frame) for first, second, frame in matches
+            if uses[first["id"]] == uses[second["id"]] == 1]
 
 
 def narrow_irregular_window(opening, gray, walls):
@@ -352,9 +402,7 @@ def narrow_irregular_window(opening, gray, walls):
     x0, y0, x1, y1, length, thickness, orientation = opening_geometry(opening)
     frame = thin_glazing_frame(opening, gray, walls)
     if frame is not None:
-        set_ruled_window_bounds(opening, frame)
-        opening["classification"].update(method="parallel_glazing_rails", requires_review=False)
-        opening["classification"]["evidence"]["glazing_rail"] = True
+        set_ruled_window_bounds(opening, frame, measured_rails=True)
         return
     if (opening.get("source_class") != "window" or thickness < 16 or length < 35
             or thickness > length / 2 or thickness < length / 5
@@ -399,10 +447,13 @@ def narrow_irregular_window(opening, gray, walls):
         set_ruled_window_bounds(opening, bays[0])
 
 
-def set_ruled_window_bounds(opening, frame):
+def set_ruled_window_bounds(opening, frame, *, measured_rails=False):
     x0, y0, x1, y1 = frame
     opening["classification"].update(method="ruled_window_between_jambs", requires_review=True,
                                      evidence={"source_outer": opening["outer"], "frame_bbox": frame})
+    if measured_rails:
+        opening["classification"].update(method="parallel_glazing_rails", requires_review=False)
+        opening["classification"]["evidence"]["glazing_rail"] = True
     span, depth = sorted((x1 - x0, y1 - y0), reverse=True)
     opening.update(outer=[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], bbox=frame, holes=[],
                    center=[(x0 + x1) / 2, (y0 + y1) / 2], length=span,
@@ -482,6 +533,16 @@ def classify_openings(data, rgb):
         windows.append(door)
         reclassified.add(door["id"])
     doors = [door for door in doors if door["id"] not in reclassified]
+    absorbed = set()
+    for first, second, frame in split_window_frames(windows, gray, walls):
+        set_ruled_window_bounds(first, frame, measured_rails=True)
+        first["classification"]["evidence"]["fragment_ids"] = [first["id"], second["id"]]
+        second["classification"].update(method="merged_window_fragment", rejection={"parent_id": first["id"]})
+        rejected.append(second)
+        absorbed.add(second["id"])
+    if absorbed:
+        windows = [window for window in windows if window["id"] not in absorbed]
+        accepted = [item for item in accepted if item["id"] not in absorbed]
     duplicate_strips = duplicate_window_edge_strips(windows)
     if duplicate_strips:
         duplicate_ids = set()
