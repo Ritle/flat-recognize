@@ -164,6 +164,35 @@ class GraphExportTest(unittest.TestCase):
         review["vertical"] = []
         self.assertTrue(verify()["rooms"][0]["uncertain"])
 
+    def test_short_lighter_wall_fill_requires_continuous_rims_and_two_solid_anchors(self):
+        ink = np.full((42, 75), 245, np.uint8)
+        ink[17:24, 10:61] = 65
+        ink[19:22, 10:61] = 135
+        ink[20, 10:61] = 155
+        ink[20, 30:34] = 165
+        for vertical in (False, True):
+            def point(x, y):
+                return (y, x) if vertical else (x, y)
+
+            line = LineString([point(10,20), point(60,20)])
+            run = [[20, 10, 60]]
+            runs = [[], run] if vertical else [run, []]
+
+            def gaps(image, holes=()):
+                return check_wall(line, 6, image.T if vertical else image, runs, holes)
+
+            with self.subTest(vertical=vertical):
+                self.assertFalse(gaps(ink))
+                for rows, cols, value in ((slice(19,22), slice(30,34), 245),  # open bay
+                                          (slice(17,19), 32, 140),           # broken rim
+                                          (20, 32, 220),                     # thin bright slit
+                                          (20, slice(30,38), 165)):          # long unsupported run
+                    changed = ink.copy()
+                    changed[rows, cols] = value
+                    self.assertTrue(gaps(changed))
+                window = dict(span=[point(22.5,20), point(29.5,20)], measured_jambs=True)
+                self.assertTrue(any(g["reason"] == "wall_band_unverified" for g in gaps(ink, [window])))
+
     def test_measured_door_jambs_on_both_sides_of_a_single_ink_stroke(self):
         for vertical in (False, True):
             def point(x, y):

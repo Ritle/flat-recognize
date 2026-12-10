@@ -113,6 +113,28 @@ def solid_corner_jamb(raster, end, along, thickness, jamb_station, continuations
     return False
 
 
+def continuous_wall_fill(raster, top, bottom, start, stop, thickness):
+    """Verify a short lighter stripe between two already supported solid sections.
+
+    Columns start and stop are the solid anchors; both are included in every check.
+    """
+    band = raster[top:bottom+1, start:stop+1].astype(float)
+    fill = np.median(band, axis=0)
+    expected = np.linspace(band[:, 0], band[:, -1], band.shape[1]).T
+    if np.any(fill >= 160) or np.any(np.abs(band - expected) >= 35):
+        return False
+    # Each dark rim must run continuously at the same offset, with lighter
+    # background beyond it. Two parallel lines around an empty bay are insufficient.
+    depth = math.ceil(thickness / 2)
+    above = raster[max(0, top-2*depth):top, start:stop+1][::-1]
+    below = raster[bottom+1:bottom+1+2*depth, start:stop+1]
+    for side in (above, below):
+        if (len(side) <= depth or not np.any(np.all(side[:depth] < fill-35, axis=1))
+                or np.any(side[depth:].max(axis=0) < fill+35)):
+            return False
+    return True
+
+
 def check_wall(line, thickness, ink, runs, holes, continuations=None):
     a, b = line.coords
     along = reviewed_axis(line, runs)
@@ -191,9 +213,14 @@ def check_wall(line, thickness, ink, runs, holes, continuations=None):
                 nearby = indices[:reach-distance+1]
                 supported[nearby] |= np.logical_and.accumulate(solid[nearby])
                 break
-    missing = stations[~supported]
+    missing = np.flatnonzero(~supported)
     if len(missing):
         for group in np.split(missing, np.flatnonzero(np.diff(missing) > 1)+1):
-            ends = [[int(t), normal] if along == 0 else [normal, int(t)] for t in (group[0], group[-1])]
+            first, last = group[0], group[-1]
+            if (len(group) <= thickness and first > 0 and last+1 < len(stations)
+                    and np.all(core[group] >= 160) and solid[first-1] and solid[last+1]
+                    and continuous_wall_fill(raster, top, bottom, stations[first-1], stations[last+1], thickness)):
+                continue
+            ends = [[int(t), normal] if along == 0 else [normal, int(t)] for t in stations[[first, last]]]
             gaps.append({"span": ends, "reason": "wall_band_unverified"})
     return gaps
