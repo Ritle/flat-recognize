@@ -10,11 +10,11 @@ from shapely.ops import unary_union
 from measured_color_layout import rectangle
 
 
-def dark_wall_bands(gray, predicted, boxes):
+def dark_wall_bands(gray, predicted, boxes, ink_limit=56):
     # Preserve narrow wall stubs at the ends of reviewed bays, even if the
     # network missed them. Detached cars, lettering and terraces lack support.
     kernel = np.ones((3, 3), np.uint8)
-    ink = cv2.morphologyEx((gray < 56).astype(np.uint8), cv2.MORPH_OPEN, kernel)
+    ink = cv2.morphologyEx((gray < ink_limit).astype(np.uint8), cv2.MORPH_OPEN, kernel)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
     support = cv2.dilate(predicted.astype(np.uint8), np.ones((9, 9), np.uint8))
     for x, y, xx, yy in boxes:
@@ -23,6 +23,14 @@ def dark_wall_bands(gray, predicted, boxes):
     keep = (stats[:, 4] >= 24) & (supported >= stats[:, 4] * .45)
     keep[0] = False
     return keep[labels].astype(np.uint8)
+
+
+def has_glazing_rails(strip, minimum):
+    if not strip.size:
+        return False
+    rails = (strip < 225).mean(axis=1) >= .83
+    return (rails[:3].any() and rails[-3:].any()
+            and np.count_nonzero(np.diff(np.r_[False, rails, False])) >= 2 * minimum)
 
 
 def ruled_windows(walls, gray, vertical, max_length=None):
@@ -44,9 +52,7 @@ def ruled_windows(walls, gray, vertical, max_length=None):
             # A closed glazing symbol has both outer rails and at least two
             # separate inner strokes. Dimension lines do not fill all four.
             strip = raster[max(0,lo-1):hi+2, start+2:end-1]
-            rails = (strip < 225).mean(axis=1) >= .83
-            if (rails[:3].any() and rails[-3:].any()
-                    and np.count_nonzero(np.diff(np.r_[False, rails, False])) >= 8):
+            if has_glazing_rails(strip, minimum=4):
                 windows.append(rectangle(start, end, lo, hi, vertical,
                                          source_class="measured_glazing", glazing_rail=True))
     return windows
@@ -80,7 +86,16 @@ def reviewed_ink_layout(rgb, predicted, review):
     for x, y, xx, yy in boxes + empty:
         if not (0 <= x < xx < width and 0 <= y < yy < height):
             raise ValueError("Reviewed rectangle is outside the source image")
-    walls = dark_wall_bands(gray, predicted, boxes)
+    ink_limit = 56
+    if "wall_fill_sample" in review:
+        x, y = review["wall_fill_sample"]
+        if not (2 <= x < width-2 and 2 <= y < height-2):
+            raise ValueError("Wall fill sample is outside the source image")
+        level = float(np.median(gray[y-2:y+3, x-2:x+3]))
+        if level > 200:
+            raise ValueError("Wall fill sample is too light to separate from the background")
+        ink_limit = max(ink_limit, level+24)
+    walls = dark_wall_bands(gray, predicted, boxes, ink_limit)
     for x, y, xx, yy in empty:
         walls[y:yy+1, x:xx+1] = 0
     distance = cv2.distanceTransform((walls == 0).astype(np.uint8), cv2.DIST_L2, 5)
@@ -94,6 +109,12 @@ def reviewed_ink_layout(rgb, predicted, review):
         item = rectangle(x, xx, y, yy, False, source_class="outlined_wall_frame")
         if entry.get("swing"):
             item["source_class"] = "surveyed_door"
+        elif entry.get("glazing"):
+            strip = (gray[y:yy+1, x+2:xx-1] if xx-x >= yy-y
+                     else gray[y+2:yy-1, x:xx+1].T)
+            if not has_glazing_rails(strip, minimum=3):
+                raise ValueError("Reviewed window lacks parallel glazing rails")
+            item.update(source_class="measured_glazing", glazing_rail=True)
         if "clear_span" in entry:
             lo, hi = entry["clear_span"]
             start, end = (x, xx) if xx-x >= yy-y else (y, yy)

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "image_sha256": "23e71e2141eb54d361f6823bdc998d158f58ada6b0757f54ccf362ae8322e2b2",
+  "dimension": {"span_px": [[73, 34], [569, 34]], "length_cm": 920},
+  "reviewed_ink_layout": {
+    "wall_fill_sample": [80, 375],
+    "empty_regions": [[0, 0, 639, 209], [0, 594, 639, 713], [0, 210, 72, 593], [570, 210, 639, 593]],
+    "openings": [
+      {"box": [334, 523, 340, 560]},
+      {"box": [357, 210, 454, 223], "swing": true},
+      {"box": [215, 396, 255, 402], "swing": true},
+      {"box": [205, 403, 211, 448], "swing": true},
+      {"box": [229, 454, 270, 461], "swing": true},
+      {"box": [347, 454, 388, 461], "swing": true},
+      {"box": [346, 580, 389, 593], "swing": true},
+      {"box": [140, 210, 205, 223], "glazing": true},
+      {"box": [556, 369, 569, 434], "glazing": true},
+      {"box": [113, 579, 178, 593], "glazing": true},
+      {"box": [227, 579, 260, 593], "glazing": true},
+      {"box": [464, 579, 529, 593], "glazing": true}
+    ]
+  },
+  "answers": [
+    {"opening_id": 0, "fingerprint": "0da083c9c0afaaf7c595", "choice": "open_passage"}
+  ]
+}

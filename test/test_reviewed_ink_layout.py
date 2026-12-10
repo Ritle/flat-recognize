@@ -11,6 +11,27 @@ from reviewed_ink_layout import measured_frame_at, reviewed_ink_layout
 
 
 class ReviewedInkTest(unittest.TestCase):
+    def test_surveyed_window_accepts_gray_jambs_and_requires_both(self):
+        gray = np.full((64, 96), 255, np.uint8)
+        gray[20:31, 8:32] = gray[20:31, 62:87] = 106
+        gray[[20, 23, 30], 32:62] = 120
+        review = {"wall_fill_sample": [19, 25],
+                  "openings": [{"box": [31, 20, 62, 30], "glazing": True}]}
+
+        def measure():
+            return reviewed_ink_layout(np.repeat(gray[:, :, None], 3, axis=2),
+                                       gray == 106, review)
+
+        _, items, _ = measure()
+        self.assertEqual([item["source_class"] for item in items], ["measured_glazing"])
+        gray[23, 32:62] = 255
+        with self.assertRaisesRegex(ValueError, "rails"):
+            measure()
+        gray[23, 32:62] = 120
+        gray[20:31, 62:87] = 255
+        with self.assertRaisesRegex(ValueError, "jamb"):
+            measure()
+
     def test_open_stair_edge_keeps_the_adjoining_door_carrier(self):
         gray = np.full((90, 120), 255, np.uint8)
         gray[12:19, 20:106] = gray[70:78, 20:106] = 0
