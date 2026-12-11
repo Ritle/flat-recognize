@@ -59,7 +59,7 @@ def reviewed_room_axes(source, shapes, gray, half_wall):
     if any(not p.is_valid or p.area <= 0 or p.interiors for p in shapes):
         return None
     walls = wall_mask(source, *gray.shape)
-    if outlined and outlined.get("reviewed_ink"):
+    if outlined and (outlined.get("reviewed_ink") or outlined.get("measured_wall_bands")):
         from reviewed_ink_layout import surveyed_room_faces
         return surveyed_room_faces(walls, source.get("doors", []) + source.get("windows", [])
                                    + source.get("passages", []), shapes)

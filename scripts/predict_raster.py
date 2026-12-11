@@ -282,7 +282,7 @@ def main():
                     parser.error("Reviewed ink layout belongs to another image")
                 outlined = reviewed_ink_layout(rgb, raster_classes != FLOOR_ID, reviewed["reviewed_ink_layout"])
             else:
-                outlined = outlined_wall_layout(rgb, raster_classes != FLOOR_ID)
+                outlined = outlined_wall_layout(rgb, raster_classes != FLOOR_ID, walls)
         if outlined is not None:
             walls, framed_openings, layout_info = outlined
             if args.ink_review and reviewed.get("dimension"):

@@ -80,10 +80,11 @@ def recover_openings(classified, rooms, rgb, prediction=None):
             raise ValueError("Recovery coordinates must refer to the original raster dimensions")
     recovered_classified, recovered_rooms = copy.deepcopy(classified), copy.deepcopy(rooms)
     walls = structural_union(classified.get("walls", []))
-    known = structural_union(classified.get("doors", []) + classified.get("windows", []))
+    physical = classified.get("doors", []) + classified.get("windows", []) + classified.get("passages", [])
+    known = structural_union(physical)
     gray = rgb.min(axis=2)
     decisions = []
-    existing_ids = [o.get("id") for o in classified.get("doors", []) + classified.get("windows", [])]
+    existing_ids = [o.get("id") for o in physical]
     next_id = max([i for i in existing_ids if isinstance(i, int)] + [-1]) + 1
     for index, closure in enumerate(rooms.get("diagnostics", {}).get("temporary_closures", [])):
         decision = {"closure_index": index, "start": closure["start"], "end": closure["end"],

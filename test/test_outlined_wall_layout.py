@@ -7,9 +7,46 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from outlined_wall_layout import framed_bays, outlined_wall_layout
+from classify_openings import classify_openings
+from filled_wall_layout import separates_room_faces
+from review_decisions import make_review_questions
 
 
 class OutlinedWallLayoutTest(unittest.TestCase):
+    def test_blind_gray_fill_separates_threshold_glazing_and_door(self):
+        gray = np.full((180, 220), 245, np.uint8)
+        mask = np.zeros_like(gray)
+        cv2.rectangle(mask, (15, 15), (204, 164), 1, -1)
+        mask[23:157, 23:197] = 0
+        mask[23:157, 106:114] = 1
+        mask[15:23, 55:90] = mask[15:23, 142:177] = mask[77:110, 106:114] = 0
+        gray[mask != 0] = 107
+        gray[[15, 18, 22], 55:90] = 50
+        cv2.line(gray, (142, 22), (142, 56), 40)
+        cv2.ellipse(gray, (142, 22), (34, 34), 0, 0, 90, 40)
+        gray[77:110, 112] = 70
+        rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        wall_polygons = [{"outer": contour.reshape(-1, 2).tolist()} for contour in contours]
+        walls, bays, info = outlined_wall_layout(rgb, mask, wall_polygons)
+        self.assertTrue(info["measured_wall_bands"])
+        self.assertEqual(info["enclosed_regions"], 2)
+        classified = classify_openings({"walls": walls, "openings": bays,
+                                        "meta": {"width": 220, "height": 180, "outlined_wall_layout": info}}, rgb)
+        self.assertEqual([len(classified[key]) for key in ("doors", "windows", "passages")], [1, 1, 1])
+        question, = make_review_questions(classified, {}, "digest")
+        self.assertIn(question["current"], question["choices"])
+        # A detached room in another style must not disappear during replacement.
+        completed = mask.copy()
+        for bay in bays:
+            cv2.fillPoly(completed, [np.int32(bay["outer"])], 1)
+        detached = np.pad(mask, ((0, 0), (0, 60)))
+        cv2.rectangle(detached, (225, 20), (270, 100), 1, 5)
+        self.assertFalse(separates_room_faces(np.pad(completed, ((0, 0), (0, 60))), bays, detached))
+        # Without the ruled threshold the wall mask alone does not establish a second room.
+        rgb[77:110, 112] = 245
+        self.assertIsNone(outlined_wall_layout(rgb, mask, wall_polygons))
+
     def test_recover_two_closed_rooms_only_when_model_leaks(self):
         gray = np.full((180, 240), 255, np.uint8)
         network = np.zeros_like(gray)

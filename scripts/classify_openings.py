@@ -529,15 +529,21 @@ def classify_openings(data, rgb):
         raise ValueError("Opening coordinates must refer to the original raster dimensions")
     source = data.get("openings")
     if source is None:
-        source = data.get("doors", []) + data.get("windows", [])
+        source = data.get("doors", []) + data.get("windows", []) + data.get("passages", [])
     openings = copy.deepcopy(source)
     # The darkest RGB channel preserves colored architectural ink better than
     # luminance conversion and matches topology/recovery door evidence.
     gray = rgb.min(axis=2)
     walls = structural_union(data.get("walls", []))
     wall_labels, detached = detached_thin_wall_labels(data.get("walls", []), height, width)
-    doors, windows, accepted, rejected = [], [], [], []
+    doors, windows, passages, accepted, rejected = [], [], [], [], []
     for index, opening in enumerate(openings):
+        if opening.get("source_class") == "measured_interior_passage":
+            opening.update(id=index, type="open_passage", classification={
+                "method": "interior_threshold_between_jambs", "requires_review": True})
+            passages.append(opening)
+            accepted.append(opening)
+            continue
         opening_type, evidence = classify_opening_with_leaf(gray, opening, walls)
         opening["id"] = index
         opening["type"] = opening_type
@@ -565,7 +571,8 @@ def classify_openings(data, rgb):
         elif evidence and evidence.get("method") == "four_glazing_rails":
             opening["classification"]["method"] = "parallel_glazing_rails"
         elif opening.get("source_class") == "measured_swing" and evidence:
-            opening["classification"]["method"] = "colored_leaf_and_arc"
+            opening["classification"]["method"] = ("measured_leaf_and_arc"
+                if (meta.get("outlined_wall_layout") or {}).get("measured_wall_bands") else "colored_leaf_and_arc")
         elif opening.get("source_class") == "surveyed_door":
             opening["classification"]["method"] = "reviewed_raster_symbol"
         rejection = (weak_window_on_detached_linework(opening, walls, wall_labels, detached)
@@ -623,6 +630,7 @@ def classify_openings(data, rgb):
         "walls": copy.deepcopy(data.get("walls", [])),
         "doors": doors,
         "windows": windows,
+        **({"passages": passages} if passages else {}),
         "openings": accepted,
         "rejected_openings": rejected,
     }
@@ -724,6 +732,10 @@ def main():
     for opening in result["rejected_openings"]:
         points = [tuple(point) for point in opening["outer"]]
         draw.line(points + [points[0]], fill="orange", width=5)
+
+    for opening in result.get("passages", []):
+        points = [tuple(point) for point in opening["outer"]]
+        draw.line(points + [points[0]], fill="purple", width=5)
 
     overlay_path = (
         output_dir /

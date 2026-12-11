@@ -4,6 +4,8 @@ import cv2
 import numpy as np
 
 from measured_color_layout import measured_color_layout
+from filled_wall_layout import filled_wall_layout
+from extract_rooms import fill_polygon
 
 
 def pale_wall_mask(rgb):
@@ -95,7 +97,7 @@ def enclosed_areas(mask, minimum):
     return [int(stats[i, 4]) for i in range(1, n) if stats[i, 0] and stats[i, 1] and stats[i, 4] >= minimum]
 
 
-def validate_wall_network(mask, bays, predicted, level):
+def validate_wall_network(mask, bays, predicted, level, *, filled_bands=False):
     if len(bays) < 2:
         return None
     network = mask.copy()
@@ -112,17 +114,20 @@ def validate_wall_network(mask, bays, predicted, level):
     nearby = cv2.dilate(joined, np.ones((7, 7), np.uint8)) != 0
     predicted_structure = predicted != 0
     covered = cv2.dilate(predicted_structure.astype(np.uint8), np.ones((7, 7), np.uint8))
-    if (covered[joined != 0].mean() < .25 or not predicted_structure.any()
-            or nearby[predicted_structure].mean() < .85):
+    if (covered[joined != 0].mean() < (.75 if filled_bands else .25) or not predicted_structure.any()
+            or nearby[predicted_structure].mean() < (.75 if filled_bands else .85)):
         return None
     contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     rings = [c.reshape(-1, 2).tolist() for c in contours]
     walls = [dict(outer=rings[i], holes=[rings[j] for j, node in enumerate(hierarchy[0]) if node[3] == i])
              for i, node in enumerate(hierarchy[0]) if node[3] == -1]
-    return walls, bays, dict(fill_level=level, enclosed_regions=len(rooms))
+    info = dict(fill_level=level, enclosed_regions=len(rooms))
+    if filled_bands:
+        info["measured_wall_bands"] = True
+    return walls, bays, info
 
 
-def outlined_wall_layout(rgb, predicted):
+def outlined_wall_layout(rgb, predicted, wall_polygons=None):
     palette = pale_wall_mask(rgb)
     if palette is not None:
         mask, level = palette
@@ -138,4 +143,14 @@ def outlined_wall_layout(rgb, predicted):
         if result is not None:
             result[2]["colored_symbols"] = True
         return result
+    if wall_polygons and sum(enclosed_areas(predicted, max(100, round(predicted.size * .005)))) < predicted.size * .20:
+        # Compare wall fill to the retained wall polygons. Raw segmentation
+        # also contains broad door/window predictions on furnishings and text.
+        model_walls = np.zeros(predicted.shape, np.uint8)
+        for wall in wall_polygons:
+            fill_polygon(model_walls, wall, 1)
+        measured = filled_wall_layout(rgb, model_walls)
+        if measured is not None:
+            mask, bays, level = measured
+            return validate_wall_network(mask, bays, model_walls, level, filled_bands=True)
     return None
