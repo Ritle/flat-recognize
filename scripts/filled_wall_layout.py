@@ -75,13 +75,16 @@ def separates_room_faces(network, bays, predicted):
         a, b = (labels[side] for side in sides)
         if not a or not b or a == b:
             return False
-    # A second wing can use another fill. Preserve substantial rooms already
-    # enclosed by model walls even when most of the drawing fits this palette.
+    return preserves_enclosed_rooms(labels, predicted)
+
+
+def preserves_enclosed_rooms(labels, predicted):
+    """Keep rooms in a second wing even when its walls use another fill."""
     _, old, stats, _ = cv2.connectedComponentsWithStats(
         np.pad((predicted == 0).astype(np.uint8), 1, constant_values=1))
     outside_counts = np.bincount(old[labels == labels[0, 0]], minlength=len(stats))
     for i, (x, y, _, _, area) in enumerate(stats[1:], 1):
-        if x and y and area >= max(100, network.size * .005) and outside_counts[i] > area * .1:
+        if x and y and area >= max(100, predicted.size * .005) and outside_counts[i] > area * .1:
             return False
     return True
 

@@ -9,10 +9,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from outlined_wall_layout import framed_bays, outlined_wall_layout
 from classify_openings import classify_openings
 from filled_wall_layout import separates_room_faces
+from black_wall_layout import verified_network
+from measured_color_layout import rectangle
 from review_decisions import make_review_questions
 
 
 class OutlinedWallLayoutTest(unittest.TestCase):
+    def test_wide_threshold_needs_new_room_with_window_and_interior_door(self):
+        mask = np.zeros((160, 240), np.uint8)
+        cv2.rectangle(mask, (15, 15), (225, 145), 1, 5)
+        cv2.line(mask, (120, 15), (120, 145), 1, 5)
+        swing = {"hinge": [0, 0], "tip": [0, 26]}
+        interior = rectangle(65, 92, 117, 123, True, raster_swing=swing)
+        entrance = rectangle(44, 71, 12, 18, False, raster_swing=swing)
+        window = rectangle(155, 190, 12, 18, False, glazing_rail=True)
+        gate = rectangle(142, 204, 142, 148, False, source_class="measured_gate", threshold_rail_px=145)
+        for item in (interior, entrance, window, gate):
+            cv2.fillPoly(mask, [np.int32(item["outer"])], 0)
+        # A closure without glazing evidence cannot claim a new exterior room.
+        self.assertIsNone(verified_network(mask, [interior, entrance], [gate.copy()]))
+        walls, bays, labels = verified_network(mask, [interior, entrance, window], [gate.copy()])
+        self.assertEqual(bays[-1]["measured_clear_span_px"], [142, 204])
+        self.assertEqual(walls[145, 170], 0)
+        self.assertEqual(len({labels[0, 0], labels[80, 60], labels[80, 170]}), 3)
+
     def test_blind_gray_fill_separates_threshold_glazing_and_door(self):
         gray = np.full((180, 220), 245, np.uint8)
         mask = np.zeros_like(gray)

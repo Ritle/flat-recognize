@@ -5,6 +5,7 @@ import numpy as np
 
 from measured_color_layout import measured_color_layout
 from filled_wall_layout import filled_wall_layout
+from black_wall_layout import black_wall_layout
 from extract_rooms import fill_polygon
 
 
@@ -97,7 +98,7 @@ def enclosed_areas(mask, minimum):
     return [int(stats[i, 4]) for i in range(1, n) if stats[i, 0] and stats[i, 1] and stats[i, 4] >= minimum]
 
 
-def validate_wall_network(mask, bays, predicted, level, *, filled_bands=False):
+def validate_wall_network(mask, bays, predicted, level, *, filled_bands=False, measured_black=False):
     if len(bays) < 2:
         return None
     network = mask.copy()
@@ -114,7 +115,11 @@ def validate_wall_network(mask, bays, predicted, level, *, filled_bands=False):
     nearby = cv2.dilate(joined, np.ones((7, 7), np.uint8)) != 0
     predicted_structure = predicted != 0
     covered = cv2.dilate(predicted_structure.astype(np.uint8), np.ones((7, 7), np.uint8))
-    if (covered[joined != 0].mean() < (.75 if filled_bands else .25) or not predicted_structure.any()
+    # Black ink and each aperture are measured separately. The model's wall
+    # class corroborates solid piers, while glazing and leaves occupy voids.
+    comparison = mask if measured_black else joined
+    required = .9 if measured_black else .75 if filled_bands else .25
+    if (covered[comparison != 0].mean() < required or not predicted_structure.any()
             or nearby[predicted_structure].mean() < (.75 if filled_bands else .85)):
         return None
     contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
@@ -153,4 +158,8 @@ def outlined_wall_layout(rgb, predicted, wall_polygons=None):
         if measured is not None:
             mask, bays, level = measured
             return validate_wall_network(mask, bays, model_walls, level, filled_bands=True)
+        measured = black_wall_layout(rgb, model_walls)
+        if measured is not None:
+            mask, bays, level = measured
+            return validate_wall_network(mask, bays, model_walls, level, filled_bands=True, measured_black=True)
     return None

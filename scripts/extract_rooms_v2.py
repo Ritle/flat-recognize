@@ -993,6 +993,7 @@ def extract_rooms(data, rgb):
     review_doors = sum(door.get("classification", {}).get("requires_review") is True
                        for door in data.get("doors", []))
     blank_doors = sum(bool(door.get("classification", {}).get("measured_gap_layout"))
+                      or door.get("classification", {}).get("method") == "wide_exterior_threshold"
                       for door in data.get("doors", []))
     if blank_doors:
         warnings.append(f"Проёмы без изображения полотна ({blank_doors}) представлены дверями. "

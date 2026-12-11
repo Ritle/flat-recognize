@@ -150,7 +150,8 @@ def internal_lines(source, room_shapes, existing, half_wall, column_footprints=N
                                             + source.get("reclassified_wall_support", []))])
     reviewed_spans = []
     for door in source.get("doors", []):
-        if door.get("source_class") != "surveyed_door":
+        if not (door.get("source_class") == "surveyed_door" or
+                (door.get("source_class") == "measured_swing" and door.get("raster_swing"))):
             continue
         x, y, xx, yy = Polygon(door["outer"]).bounds
         mx, my = (x+xx)/2, (y+yy)/2

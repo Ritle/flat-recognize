@@ -40,7 +40,7 @@ def opening_location(opening):
 
 def opening_choices(opening):
     source = opening.get("source_class")
-    if source in ("unmarked_exterior_gap", "unmarked_interior_gap"):
+    if source in ("unmarked_exterior_gap", "unmarked_interior_gap", "measured_gate"):
         return ["door", "open_passage", "ignore"]
     if source == "outlined_wall_frame" or opening.get("interior_frame"):
         return ["door", "window", "open_passage", "ignore"]

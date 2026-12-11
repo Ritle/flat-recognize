@@ -286,6 +286,8 @@ def classify_opening_with_leaf(gray, opening, walls):
     """Require a jamb-anchored leaf and matching swing arc for a door."""
     if opening.get("source_class") == "surveyed_door":
         return "door", {"method": "reviewed_raster_symbol"}
+    if opening.get("source_class") == "measured_gate":
+        return "door", {"method": "wide_exterior_threshold", "rail_px": opening["threshold_rail_px"]}
     start, end, width = opening_axis(opening)
     if opening.get("source_class") == "measured_swing" and opening.get("raster_swing"):
         return "door", opening["raster_swing"]
@@ -575,6 +577,8 @@ def classify_openings(data, rgb):
                 if (meta.get("outlined_wall_layout") or {}).get("measured_wall_bands") else "colored_leaf_and_arc")
         elif opening.get("source_class") == "surveyed_door":
             opening["classification"]["method"] = "reviewed_raster_symbol"
+        elif opening.get("source_class") == "measured_gate":
+            opening["classification"].update(method="wide_exterior_threshold", confirmed=False, requires_review=True)
         rejection = (weak_window_on_detached_linework(opening, walls, wall_labels, detached)
                      if opening_type == "window" else None)
         if rejection:
