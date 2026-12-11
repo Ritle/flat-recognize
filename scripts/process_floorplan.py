@@ -511,7 +511,7 @@ def main():
                                   "Rooms after topology-only window reconciliation")
         topology_report = json.loads((OUTPUT / f"{stem}_topology_reconciliation.json").read_text(
             encoding="utf-8"))
-        if topology_report.get("removed_from_room_mask"):
+        if topology_report.get("removed_from_room_mask") or topology_report.get("unmarked_gap_layout"):
             rooms_overlay = OUTPUT / f"{stem}_topology_reconciled_overlay.png"
             barrier_image = OUTPUT / f"{stem}_topology_reconciled_barrier.png"
 

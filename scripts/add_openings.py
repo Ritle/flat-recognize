@@ -96,6 +96,11 @@ def opening_export_geometry(opening, door=False):
                 "orientation": opening_orientation(opening),
                 "length_px": get_opening_length_px(opening),
                 "source": "segmentation"}
+    if opening.get("measured_clear_span_px"):
+        lo, hi = opening["measured_clear_span_px"]
+        center = list(fallback["center"])
+        center[int(fallback["orientation"] == "vertical")] = (lo + hi) / 2
+        return dict(fallback, center=center, length_px=hi-lo, source="measured_jambs")
     if door:
         if opening.get("source_class") == "measured_swing":
             return dict(fallback, source="measured_jambs")
@@ -238,7 +243,8 @@ def binding_rejection_reasons(binding, required_width):
 def door_width_cm(recognized_width, opening=None):
     # These detectors measure the span between jambs. The swing confirms
     # the door type, but the shorter moving leaf does not size its wall cut.
-    if opening and opening.get("source_class") in ("measured_swing", "outlined_wall_frame", "surveyed_door"):
+    if opening and (opening.get("source_class") in ("measured_swing", "outlined_wall_frame", "surveyed_door")
+                    or opening.get("measured_clear_span_px")):
         return float(recognized_width)
     if opening and opening.get("source_class") == "unmarked_interior_gap" and opening.get("classification", {}).get("user_confirmed"):
         # The two measured jambs already define the clear span.

@@ -992,10 +992,15 @@ def extract_rooms(data, rgb):
             "проверьте окна и возможные пропущенные проёмы.")
     review_doors = sum(door.get("classification", {}).get("requires_review") is True
                        for door in data.get("doors", []))
-    if review_doors:
+    blank_doors = sum(bool(door.get("classification", {}).get("measured_gap_layout"))
+                      for door in data.get("doors", []))
+    if blank_doors:
+        warnings.append(f"Проёмы без изображения полотна ({blank_doors}) представлены дверями. "
+                        "Для свободного прохода выберите открытый проём.")
+    if review_doors > blank_doors:
         warnings.append(
             f"Двери без подтверждённой дуги, найденные по полотну и двум косякам "
-            f"({review_doors}), требуют проверки."
+            f"({review_doors - blank_doors}), требуют проверки."
         )
     review_windows = sum(window.get("classification", {}).get("requires_review") is True
                          for window in data.get("windows", []))

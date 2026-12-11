@@ -33,6 +33,50 @@ def source(walls, leaf=False):
 
 
 class RoomsTests(unittest.TestCase):
+    def test_wall_flank_opposite_a_corner_is_not_a_blank_door(self):
+        from unmarked_gap_layout import aligned_jambs
+
+        ink = np.zeros((70, 90), np.uint8)
+        ink[10:60, 16:20] = 1
+        ink[30:34, 40:70] = 1
+        ink[30:60, 40:44] = 1
+        candidate = rectangle(19, 30, 40, 33)
+        self.assertFalse(aligned_jambs(ink, candidate))
+        ink[30:34, 3:20] = 1
+        self.assertTrue(aligned_jambs(ink, candidate))
+
+    def test_repeated_blank_gaps_need_separate_rooms_and_keep_passage_choice(self):
+        from recover_openings_v2 import recover_openings
+        from review_decisions import apply_review_decisions, make_review_questions
+        from unmarked_gap_layout import reconcile_unmarked_gaps
+
+        walls = [rectangle(40, 40, 75, 47), rectangle(117, 40, 340, 47),
+                 rectangle(40, 47, 47, 172), rectangle(333, 47, 340, 172),
+                 rectangle(40, 165, 200, 172), rectangle(230, 165, 340, 172)]
+        for x in (145, 245):
+            walls.extend([rectangle(x, 47, x+6, 90), rectangle(x, 120, x+6, 165)])
+        data, rgb = source(walls)
+        rgb = rgb.copy()
+        rgb[[40, 44, 47], 76:117] = 60
+        window = dict(rectangle(75, 40, 117, 47), id=0, type="window", source_class="window")
+        data.update(windows=[window], openings=[window])
+        rooms, _, _ = extract_rooms(data, rgb)
+        classified, _, _ = recover_openings(data, rooms, rgb)
+        trial, rebuilt, _, _, report = reconcile_unmarked_gaps(classified, rooms, rgb)
+        self.assertEqual(len(rebuilt["rooms"]), 3)
+        self.assertEqual(len(report["door_ids"]), 3)
+        self.assertFalse(classified["doors"])
+        q = next(q for q in make_review_questions(trial, {}, "image")
+                 if "unmarked_exterior_gap" in q["reasons"])
+        answer = dict(opening_id=q["opening_id"], fingerprint=q["fingerprint"], choice="open_passage")
+        updated = apply_review_decisions(trial, dict(version=1, image_sha256="image", answers=[answer]), "image")
+        self.assertEqual(len(updated["passages"]), 1)
+        self.assertEqual(len(extract_rooms(updated, rgb)[0]["rooms"]), 3)
+        # A break visible in the raster alone leaves one proposed room connected
+        # to the outside, even if the segmentation still supports its contour.
+        rgb[92:128, 333:341] = 255
+        self.assertIsNone(reconcile_unmarked_gaps(classified, rooms, rgb))
+
     def test_leak_measurement_discounts_verified_remote_dimension_lines(self):
         walls = np.zeros((200, 200), np.uint8)
         cv2.rectangle(walls, (50, 50), (170, 170), 255, 4)

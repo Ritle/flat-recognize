@@ -37,7 +37,7 @@ def measured_axis(field, near, lo, hi, direction, reach, carriers, minimum_fract
 def confirmed_interior_gaps(source):
     return [o for key in ("doors", "passages") for o in source.get(key, [])
             if o.get("source_class") == "unmarked_interior_gap"
-            and o.get("classification", {}).get("user_confirmed")]
+            and (o.get("classification", {}).get("user_confirmed") or o.get("measured_clear_span_px"))]
 
 
 def band_axes(field, reach):
@@ -53,6 +53,9 @@ def band_axes(field, reach):
 
 def reviewed_room_axes(source, shapes, gray, half_wall):
     interior = confirmed_interior_gaps(source)
+    widths = [opening["thickness"] for opening in interior if opening.get("measured_clear_span_px")]
+    if widths:
+        half_wall = float(np.median(widths)) / 2
     outlined = source.get("meta", {}).get("outlined_wall_layout")
     if (not interior and not outlined) or gray is None:
         return None

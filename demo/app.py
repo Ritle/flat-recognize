@@ -565,7 +565,7 @@ async def recognize(
         if topology_report_path.exists():
             shutil.copy2(topology_report_path, job_dir / "topology_reconciliation.json")
             topology_report = json.loads(topology_report_path.read_text(encoding="utf-8"))
-            if topology_report.get("removed_from_room_mask") and not has_opening_answers:
+            if (topology_report.get("removed_from_room_mask") or topology_report.get("unmarked_gap_layout")) and not has_opening_answers:
                 if decisions_path is None:
                     generated_images["rooms"] = OUTPUT_DIR / f"{job_id}_topology_reconciled_overlay.png"
                 generated_images["barrier"] = OUTPUT_DIR / f"{job_id}_topology_reconciled_barrier.png"

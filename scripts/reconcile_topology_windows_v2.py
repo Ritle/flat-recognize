@@ -20,6 +20,7 @@ from extract_rooms_v2 import (extract_rooms, known_opening_barrier, non_rectangu
                               possible_room_partitions, room_candidates, wall_mask)
 from filter_interior_windows_v2 import same_room_topology
 from polygon_geometry import build_polygon_project, requires_polygons
+from unmarked_gap_layout import reconcile_unmarked_gaps
 
 
 REVIEW_METHODS = {"one_sided_unconfirmed_window", "no_jamb_unconfirmed_window"}
@@ -309,12 +310,15 @@ def main():
     if barrier is not None:
         barrier = reconcile_duplicate_layers(result_classified, result_rooms, report, rgb, template,
                                              args.scale, args.wall_thickness, barrier, inferred)
+    layout = reconcile_unmarked_gaps(result_classified, result_rooms, rgb)
+    if layout is not None:
+        result_classified, result_rooms, barrier, inferred, report["unmarked_gap_layout"] = layout
     for suffix, payload in (("_topology_reconciled_classified.json", result_classified),
                             ("_rooms_topology_reconciled.json", result_rooms),
                             ("_topology_reconciliation.json", report)):
         (args.output_dir / f"{stem}{suffix}").write_text(
             json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    if report["removed_from_room_mask"]:
+    if report["removed_from_room_mask"] or layout is not None:
         Image.fromarray(barrier).save(args.output_dir / f"{stem}_topology_reconciled_barrier.png")
         Image.fromarray(inferred).save(args.output_dir / f"{stem}_topology_reconciled_closures.png")
         overlay = Image.fromarray(rgb)
