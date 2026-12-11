@@ -722,7 +722,9 @@ def room_candidates(barrier, walls, inferred, leak_bbox=None):
         left, top, right, bottom = bounds
         free = barrier[top:bottom, left:right] == 0
         exterior_free = outside[top:bottom, left:right] & free
-        fraction = float(np.count_nonzero(exterior_free)) / max(1, np.count_nonzero(free))
+        exterior_count = int(np.count_nonzero(exterior_free))
+        free_count = int(np.count_nonzero(free))
+        fraction = exterior_count / max(1, free_count)
         return round(fraction, 4)
 
     measurement = {"outside_fraction_in_structure": outside_fraction(leak_bbox or bbox)}

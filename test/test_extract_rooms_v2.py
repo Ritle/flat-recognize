@@ -54,6 +54,8 @@ class RoomsTests(unittest.TestCase):
                     bounds = leak_measurement_bbox(mask, gray, mask)
                     rooms, info = room_candidates(mask, mask, np.zeros_like(mask), bounds)
                     self.assertEqual(len(rooms), 1 if gap else 2)
+                    # Window recovery serializes comparisons of these fractions as JSON booleans.
+                    self.assertIs(type(info["outside_fraction_in_structure"] < .3), bool)
                     self.assertGreater(info["outside_fraction_in_wall_bbox"], .25)
                     if gap:
                         self.assertGreater(info["outside_fraction_in_structure"], .4)
