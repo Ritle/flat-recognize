@@ -63,6 +63,20 @@ def apply_room_decisions(source, decisions, source_sha256):
     if not isinstance(answers, list) or len(answers) > MAX_ANSWERS:
         raise ValueError("Invalid number of review answers")
     data = copy.deepcopy(source)
+    if "dimension" in decisions:
+        dim = decisions["dimension"]
+        span = dim.get("span_px") if isinstance(dim, dict) else None
+        length = dim.get("length_cm") if isinstance(dim, dict) else None
+        if type(length) not in (int, float) or not math.isfinite(length) or length <= 0:
+            raise ValueError("Invalid reviewed dimension length")
+        meta = data.get("meta", {})
+        if not (isinstance(span, list) and len(span) == 2 and
+                all(isinstance(p, list) and len(p) == 2 and
+                    all(type(v) in (float, int) and math.isfinite(v) for v in p) and
+                    0 <= p[0] < meta.get("width", 0) and 0 <= p[1] < meta.get("height", 0)
+                    for p in span) and math.dist(*span) > 0):
+            raise ValueError("Invalid reviewed dimension for the source raster")
+        meta["dimension_lines"] = [{"span": span, "length_cm": length}]
     rooms = data.get("rooms", [])
     by_id = {room.get("id"): room for room in rooms}
     if len(by_id) != len(rooms):

@@ -1045,6 +1045,9 @@ def build_polygon_project(source, template, scale=1, thickness=20, height=270,
     matched_closure_edges = 0
     offset_sliver_edges = 0
     unique = set()
+    color_layout = source.get("meta", {}).get("outlined_wall_layout") or {}
+    measure_bands = measured is not None and color_layout.get("colored_symbols")
+    measured_bands = []
 
     def add_segment(start, end, width):
         segment = copy.deepcopy(segment_template)
@@ -1091,7 +1094,13 @@ def build_polygon_project(source, template, scale=1, thickness=20, height=270,
             continue
         if edge.intersection(narrow_unknown).length > 1e-4:
             matched_closure_edges += 1
-        add_segment(start, end, thickness)
+        band = (sample_straight_wall_band(structural_support, edge, thickness / scale, centered=True)
+                if measure_bands else None)
+        width = round(band["median_width_px"] * scale, 4) if band else thickness
+        uid = add_segment(start, end, width)
+        if band:
+            measured_bands.append(dict(wall_uuid=uid, width_px=band["median_width_px"],
+                                       thickness_cm=width))
 
     areas = []
     for index, shape in enumerate(shapes):
@@ -1155,6 +1164,8 @@ def build_polygon_project(source, template, scale=1, thickness=20, height=270,
               "matched_closure_edges": matched_closure_edges,
               "offset_sliver_edges": offset_sliver_edges,
               "warnings": list(dict.fromkeys(adjustments)), "errors": []}
+    if measured_bands:
+        report["measured_color_wall_bands"] = measured_bands
     if column_report:
         report["interior_columns"] = column_report
         report["warnings"].append(

@@ -25,6 +25,19 @@ class RoomReviewTests(unittest.TestCase):
                      "walls": [], "doors": [], "windows": []}
         self.hash = "a" * 64
 
+    def test_dimension_only_review_reaches_scale_check(self):
+        span = [[20, 10], [120, 10]]
+        payload = {"version": 1, "image_sha256": self.hash, "answers": [],
+                   "dimension": {"span_px": span, "length_cm": 110}}
+        reviewed = apply_room_decisions(self.data, payload, self.hash)
+        self.assertNotIn("dimension_lines", self.data["meta"])
+        for scale, code in ((1.1, "scale_checked_on_dimensions"), (1, "scale_reference_mismatch")):
+            issues = validate_recognition(reviewed, scale=scale)["issues"]
+            self.assertIn(code, [issue["code"] for issue in issues])
+        payload["dimension"]["span_px"] = [[-1, 0], [120, 10]]
+        with self.assertRaisesRegex(ValueError, "Invalid reviewed dimension"):
+            apply_room_decisions(self.data, payload, self.hash)
+
     def test_only_tiny_room_is_questioned_and_choice_is_reversible(self):
         questions = room_questions(self.data, self.hash)
         self.assertEqual([item["room_id"] for item in questions], [1])

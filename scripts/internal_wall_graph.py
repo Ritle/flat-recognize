@@ -398,9 +398,10 @@ def extend_project_walls(project, source, geometry, thickness=20, height=270):
         area["connectors"] = cycle
     level["segments"] = segments
     report["split_existing_segments"] = len(used_originals)
-    for measurement in geometry.get("calibrated_wall_thickness", []):
-        if isinstance(measurement, dict) and measurement.get("wall_uuid") in descendants:
-            measurement["final_wall_uuids"] = descendants[measurement["wall_uuid"]]
+    for key in ("calibrated_wall_thickness", "measured_color_wall_bands"):
+        for measurement in geometry.get(key, []):
+            if isinstance(measurement, dict) and measurement.get("wall_uuid") in descendants:
+                measurement["final_wall_uuids"] = descendants[measurement["wall_uuid"]]
     structural = [Polygon(item["outer"], item.get("holes", [])).buffer(0)
                   for item in source.get("walls", []) + source.get("reclassified_wall_support", [])]
     wall_shapes = unary_union(structural) if structural else GeometryCollection()

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -49,6 +50,24 @@ def template():
 
 
 class PolygonGeometryTest(unittest.TestCase):
+    def test_measured_color_axes_export_stable_wall_widths(self):
+        data = source([box(26, 26, 114, 114)])
+        data["meta"] = {"outlined_wall_layout": {"colored_symbols": True}}
+        # A 12 px wall on three sides and a stepped thickness along the top.
+        wall = box(14, 14, 126, 126).difference(box(26, 26, 114, 114))
+        wall = wall.union(box(60, 9, 126, 14))
+        data["walls"] = [{"outer": list(wall.exterior.coords),
+                          "holes": [list(r.coords) for r in wall.interiors]}]
+        with patch("polygon_geometry.reviewed_room_axes", return_value=[box(20, 20, 120, 120)]):
+            project, report = build_polygon_project(data, template(), scale=1.5)
+        segments = project["levels"][0]["segments"]
+        self.assertCountEqual([s["thickness"] for s in segments], [18, 18, 18, 20])
+        for s in segments:
+            self.assertEqual((s["half_width_left"], s["half_width_right"]),
+                             (s["thickness"] / 2,) * 2)
+        self.assertCountEqual([b["wall_uuid"] for b in report["measured_color_wall_bands"]],
+                              [s["uuid"] for s in segments if s["thickness"] == 18])
+
     def test_unsupported_closures_group_export_edges_without_approving_geometry(self):
         rooms = {"diagnostics": {
             "temporary_closures": [

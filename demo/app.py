@@ -307,6 +307,7 @@ async def recognize(
     has_saved_answers = pipeline_v2 is not False and saved_answers.is_file()
     pipeline_options = {}
     saved_ink = None
+    dimension = None
     if use_saved_review and has_saved_answers:
         saved_payload = json.loads(saved_answers.read_text(encoding="utf-8"))
         if saved_payload["image_sha256"] != source_hash:
@@ -335,6 +336,9 @@ async def recognize(
             raise HTTPException(status_code=400, detail="Review decisions do not match this image")
         applied_decisions = answers
         review_payload.pop("reviewed_ink_layout", None)
+        review_payload.pop("dimension", None)
+        if dimension:
+            review_payload["dimension"] = dimension
         if saved_ink:
             review_payload["reviewed_ink_layout"] = saved_ink
     profile = await asyncio.to_thread(saved_focus_profile, source_hash, data) if not applied_decisions else None
@@ -348,7 +352,7 @@ async def recognize(
         return await recognize_saved_plan(image_path, original_name, profile)
 
     decisions_path = None
-    if applied_decisions or saved_ink:
+    if applied_decisions or saved_ink or dimension:
         decisions_path = job_dir / "review_decisions.json"
         decisions_path.write_text(json.dumps(review_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

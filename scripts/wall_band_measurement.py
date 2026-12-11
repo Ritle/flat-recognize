@@ -6,7 +6,7 @@ import statistics
 from shapely.geometry import LineString, Point
 
 
-def sample_straight_wall_band(walls, line, nominal_width):
+def sample_straight_wall_band(walls, line, nominal_width, *, centered=False):
     """Find one stable source-wall strip across five cuts of a straight axis."""
     if walls.is_empty or line.length < 30 or nominal_width <= 0:
         return None
@@ -16,7 +16,9 @@ def sample_straight_wall_band(walls, line, nominal_width):
     nx, ny = -dy / length, dx / length
     reach = max(100, nominal_width * 5)
     samples = []
-    for fraction in (.15, .3, .5, .7, .85):
+    # For an established centreline, measure its body clear of the end junctions.
+    stations = (.25, .375, .5, .625, .75) if centered else (.15, .3, .5, .7, .85)
+    for fraction in stations:
         x, y = ax + dx * fraction, ay + dy * fraction
         center = Point(x, y)
         cut = walls.intersection(LineString([
@@ -27,6 +29,10 @@ def sample_straight_wall_band(walls, line, nominal_width):
         nearby = [piece for piece in pieces
                   if piece.geom_type == "LineString" and 8 <= piece.length <= reach
                   and piece.distance(center) <= max(12, nominal_width * .75)]
+        if centered:
+            nearby = [piece for piece in nearby if piece.distance(center) <= 1e-4]
+            if len(nearby) != 1:
+                return None
         if not nearby:
             return None
         band = max(nearby, key=lambda piece: piece.length)
@@ -39,7 +45,10 @@ def sample_straight_wall_band(walls, line, nominal_width):
             or max(offsets) - min(offsets) > max(4, min(widths) * .2)):
         return None
     offset = statistics.median(offsets)
-    if any(value * offset <= 0 for value in offsets):
+    if centered:
+        if max(map(abs, offsets)) > 1.5 or max(widths) - min(widths) > 2:
+            return None
+    elif any(value * offset <= 0 for value in offsets):
         return None
     return {"median_width_px": statistics.median(widths),
             "median_offset_px": offset, "normal": (nx, ny)}

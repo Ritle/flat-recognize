@@ -435,6 +435,8 @@ def validate_recognition(rooms, project=None, bindings=None, scale=1.0, geometry
     layout = rooms.get("meta", {}).get("outlined_wall_layout")
     if dimension_lines is None and isinstance(layout, dict) and layout.get("reviewed_ink"):
         dimension_lines = layout.get("dimension_lines")
+    if dimension_lines is None:
+        dimension_lines = rooms.get("meta", {}).get("dimension_lines")
     if not finite(scale) or scale <= 0:
         issue("invalid_scale", "error", "Масштаб должен быть положительным конечным числом.")
     elif isinstance(dimension_lines, list) and dimension_lines:
