@@ -32,6 +32,35 @@ def window(uid, x1, y1, x2, y2):
 
 
 class InteriorWindowFilterTests(unittest.TestCase):
+    def test_two_rooms_and_two_rails_offer_a_passage_without_changing_the_cut(self):
+        candidate = window(1, 70, 95, 110, 101)
+        candidate.update(source_class="door", classification={"method": "jamb_leaf_and_arc"})
+        self.classified.update(windows=[candidate], openings=[copy.deepcopy(candidate)])
+        self.classified["walls"] = [{"outer": list(shape.exterior.coords)} for shape in
+                                    (box(20, 94, 70, 102), box(110, 94, 180, 102))]
+        self.rooms.update(windows=[candidate], rooms=[
+            {"id": 0, "polygon": list(box(20, 20, 180, 95).exterior.coords)},
+            {"id": 1, "polygon": list(box(20, 102, 180, 180).exterior.coords)}])
+        self.rgb[[95, 101], 70:111] = 0
+        classified, rooms, _ = filter_interior_windows(self.classified, self.rooms, self.rgb)
+        self.assertEqual(rooms["windows"][0]["outer"], candidate["outer"])
+        quality = validate_recognition(rooms)
+        self.assertIn("interior_frame_without_glazing", [i["code"] for i in quality["issues"]])
+        question, = make_review_questions(classified, quality, "a"*64)
+        self.assertIn("open_passage", question["choices"])
+        reviewed = apply_review_decisions(classified, {"version": 1, "image_sha256": "a"*64,
+            "answers": [{"opening_id": 1, "fingerprint": question["fingerprint"], "choice": "open_passage"}]}, "a"*64)
+        self.assertEqual(reviewed["passages"][0]["outer"], candidate["outer"])
+        for variant in ("glazing", "exterior"):
+            pixels = self.rgb.copy()
+            source_rooms = copy.deepcopy(self.rooms)
+            if variant == "glazing":
+                pixels[98, 70:111] = 0
+            else:
+                source_rooms["rooms"].pop()
+            _, kept, _ = filter_interior_windows(self.classified, source_rooms, pixels)
+            self.assertNotIn("interior_frame", kept["windows"][0])
+
     def test_detached_partial_jambs_become_review_without_changing_room_mask(self):
         candidate = window(3, 80, 97, 120, 103)
         candidate.update(source_class="door", classification={"method": "jamb_leaf_and_arc"})

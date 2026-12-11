@@ -9,6 +9,30 @@ import cv2
 import numpy as np
 
 
+def glazing_rail_positions(strip, bottom, top):
+    middle = strip.astype(np.int16)
+    rails = []
+    for pos in range(max(2, math.floor(bottom) - 1), min(len(middle) - 2, math.ceil(top) + 2)):
+        stroke = middle[pos]
+        left, right = middle[pos-2:pos].max(axis=0), middle[pos+1:pos+3].max(axis=0)
+        if ((stroke < 200) & (stroke + 15 < left) & (stroke + 15 < right)
+                & (stroke <= middle[pos-1]) & (stroke < middle[pos+1])).mean() >= .8:
+            rails.append(pos)
+    if len(rails) == 2:
+        # With antialiasing the centre stroke can alternate between adjacent
+        # scanlines. Both must stay dark between the same two bright flanks.
+        bands = []
+        for pos in range(rails[0] + 2, rails[1] - 2):
+            darker = np.minimum(middle[pos], middle[pos+1])
+            lighter = np.maximum(middle[pos], middle[pos+1])
+            contrast = np.minimum(middle[pos-1], middle[pos+2]) - lighter
+            if ((lighter < 200) & (lighter - darker <= 15) & (contrast > 15)).mean() >= .8:
+                bands.append(pos)
+        if len(bands) == 1:
+            rails.insert(1, bands[0])
+    return rails
+
+
 def narrow_frame_rails(gray, start, end, width):
     """Measure thin parallel dark bands with clear space between outer rails.
 

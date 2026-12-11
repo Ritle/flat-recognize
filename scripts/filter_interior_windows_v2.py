@@ -16,6 +16,7 @@ from extract_rooms_v2 import extract_rooms
 from PIL import Image, ImageDraw
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
+from window_frame_evidence import narrow_frame_rails
 
 
 def same_room_topology(before, after):
@@ -70,6 +71,32 @@ def same_room_across_opening(start, end, wall_width, room_shapes):
                for fraction in (.25, .5, .75) for sign in (-1, 1)):
             return room_id
     return None
+
+
+def unconfirmed_interior_frames(windows, rooms, gray, walls):
+    shapes = [(room["id"], Polygon(room["polygon"])) for room in rooms
+              if room.get("id") is not None and not room.get("uncertain")]
+    frames = {}
+    for window in windows:
+        classification = window.get("classification") or {}
+        if (window.get("source_class") != "door" or classification.get("method") != "jamb_leaf_and_arc"
+                or classification.get("evidence") or classification.get("confirmed")):
+            continue
+        start, end, width = opening_axis(window)
+        axis = end - start
+        length = np.linalg.norm(axis)
+        if length < 8 or min(wall_jamb_support(start, end, width, walls)) < 2:
+            continue
+        normal = np.array([-axis[1], axis[0]]) / length * max(12, 2 * width)
+        sides = [[uid for uid, shape in shapes if shape.is_valid and
+                  all(shape.contains(Point(start + axis*f + sign*normal)) for f in (.25, .5, .75))]
+                 for sign in (-1, 1)]
+        if not all(len(side) == 1 for side in sides) or sides[0] == sides[1]:
+            continue
+        frame = narrow_frame_rails(gray, start, end, width)
+        if frame and len(frame["rail_offsets_px"]) == 2:
+            frames[window["id"]] = dict(room_ids=[s[0] for s in sides], **frame)
+    return frames
 
 
 def perpendicular_weak_endcaps(windows, wall_shapes):
@@ -514,6 +541,14 @@ def filter_interior_windows(classified, rooms, rgb):
     report["one_sided_unconfirmed_windows"] = one_sided
     report["no_jamb_unconfirmed_windows"] = no_jamb
     report["detached_interior_windows"] = detached
+    frames = unconfirmed_interior_frames(filtered_classified.get("windows", []),
+        filtered_rooms.get("rooms", []), cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), wall_shapes)
+    for objects in (filtered_classified.get("openings", []), filtered_classified.get("windows", []),
+                    filtered_rooms.get("windows", [])):
+        for item in objects:
+            if item.get("id") in frames:
+                item["interior_frame"] = frames[item["id"]]
+                item["classification"].update(method="interior_frame_without_glazing", requires_review=True)
     filtered_rooms.setdefault("diagnostics", {})["interior_window_filter"] = report
     return filtered_classified, filtered_rooms, report
 

@@ -11,6 +11,20 @@ from reviewed_ink_layout import measured_frame_at, reviewed_ink_layout
 
 
 class ReviewedInkTest(unittest.TestCase):
+    def test_antialiased_surveyed_window_needs_a_distinct_central_stroke(self):
+        gray = np.full((64, 96), 250, np.uint8)
+        gray[20:27, 8:32] = gray[20:27, 62:87] = 0
+        gray[[20, 23, 26], 32:62] = 125
+        gray[[24, 25], 32:62] = 211
+        review = {"openings": [{"box": [31, 20, 62, 26], "glazing": True}]}
+        def measure():
+            return reviewed_ink_layout(np.repeat(gray[:, :, None], 3, axis=2), gray == 0, review)
+        _, items, _ = measure()
+        self.assertEqual(items[0]["source_class"], "measured_glazing")
+        gray[23:26, 32:62] = 250
+        with self.assertRaisesRegex(ValueError, "parallel glazing rails"):
+            measure()
+
     def test_surveyed_window_accepts_gray_jambs_and_requires_both(self):
         gray = np.full((64, 96), 255, np.uint8)
         gray[20:31, 8:32] = gray[20:31, 62:87] = 106

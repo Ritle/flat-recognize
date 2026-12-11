@@ -285,6 +285,9 @@ def main():
                 outlined = outlined_wall_layout(rgb, raster_classes != FLOOR_ID)
         if outlined is not None:
             walls, framed_openings, layout_info = outlined
+            if args.ink_review and reviewed.get("dimension"):
+                dimension = reviewed["dimension"]
+                layout_info["dimension_lines"] = [{"span": dimension["span_px"], "length_cm": dimension["length_cm"]}]
             inference["outlined_wall_layout"] = layout_info
     wall_shapes = []
 

@@ -405,8 +405,15 @@ def validate_recognition(rooms, project=None, bindings=None, scale=1.0, geometry
             issue("possible_leak", "warning", "Внешний фон занимает значительную часть области плана; возможна потеря комнат.")
     doors = objects(rooms, "doors", "recognition")
     windows = objects(rooms, "windows", "recognition")
+    for window in windows:
+        if (window.get("classification") or {}).get("method") == "interior_frame_without_glazing":
+            issue("interior_frame_without_glazing", "warning",
+                  "Между двумя помещениями виден проём без подтверждённого остекления. Уточните его тип.",
+                  opening_id=window.get("id"), opening_kind="windows",
+                  room_ids=window.get("interior_frame", {}).get("room_ids", []))
     passages = objects(rooms, "passages", "recognition") if 'passages' in rooms else []
-    if any(p.get("source_class") in ("unmarked_exterior_gap", "unmarked_interior_gap", "outlined_wall_frame") for p in passages):
+    if any(p.get("interior_frame") or p.get("source_class") in
+           ("unmarked_exterior_gap", "unmarked_interior_gap", "outlined_wall_frame") for p in passages):
         issue("passage_template_height", "warning", "Высота открытого проёма взята из шаблона (180 см).")
     if not windows:
         issue("no_windows", "warning", "Окна не распознаны; проверьте проёмы на исходном изображении.")
@@ -424,10 +431,14 @@ def validate_recognition(rooms, project=None, bindings=None, scale=1.0, geometry
                       pixel_center=item.get("pixel_center"), reasons=item.get("reasons"),
                       attempted_wall_uuid=item.get("wall_uuid"),
                       distance_to_wall_cm=item.get("distance_to_wall_cm"))
+    dimension_lines = (geometry or {}).get("dimension_lines")
+    layout = rooms.get("meta", {}).get("outlined_wall_layout")
+    if dimension_lines is None and isinstance(layout, dict) and layout.get("reviewed_ink"):
+        dimension_lines = layout.get("dimension_lines")
     if not finite(scale) or scale <= 0:
         issue("invalid_scale", "error", "Масштаб должен быть положительным конечным числом.")
-    elif isinstance((geometry or {}).get("dimension_lines"), list) and geometry["dimension_lines"]:
-        errors_px = dimension_line_errors(geometry["dimension_lines"], scale)
+    elif isinstance(dimension_lines, list) and dimension_lines:
+        errors_px = dimension_line_errors(dimension_lines, scale)
         if errors_px and max(errors_px) <= 1:
             issue("scale_checked_on_dimensions", "info",
                   f"Масштаб {scale:g} см/пиксель проверен по размерным линиям исходного плана.",

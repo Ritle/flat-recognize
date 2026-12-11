@@ -42,7 +42,7 @@ def opening_choices(opening):
     source = opening.get("source_class")
     if source in ("unmarked_exterior_gap", "unmarked_interior_gap"):
         return ["door", "open_passage", "ignore"]
-    if source == "outlined_wall_frame":
+    if source == "outlined_wall_frame" or opening.get("interior_frame"):
         return ["door", "window", "open_passage", "ignore"]
     return ["door", "window", "ignore"]
 
@@ -98,7 +98,7 @@ def make_review_questions(classified, quality, source_sha256):
                                           "duplicate_parallel_window_layer",
                                           "one_sided_window_endcap",
                                           "one_sided_unconfirmed_window",
-                                          "no_jamb_unconfirmed_window",
+                                          "no_jamb_unconfirmed_window", "interior_frame_without_glazing",
                                           "detached_interior_window",
                                           "topology_recovered_thick_window")
                       else "classification_uncertain")

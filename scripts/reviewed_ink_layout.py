@@ -8,6 +8,7 @@ from shapely.geometry import box
 from shapely.ops import unary_union
 
 from measured_color_layout import rectangle
+from window_frame_evidence import glazing_rail_positions
 
 
 def dark_wall_bands(gray, predicted, boxes, ink_limit=56):
@@ -113,7 +114,13 @@ def reviewed_ink_layout(rgb, predicted, review):
             strip = (gray[y:yy+1, x+2:xx-1] if xx-x >= yy-y
                      else gray[y+2:yy-1, x:xx+1].T)
             if not has_glazing_rails(strip, minimum=3):
-                raise ValueError("Reviewed window lacks parallel glazing rails")
+                # Antialiased neighbouring strokes can merge under a single ink
+                # threshold. Check for three separate intensity minima inside the bay.
+                raster, lo, hi, start, end = ((gray, y, yy, x, xx) if xx-x >= yy-y
+                                              else (gray.T, x, xx, y, yy))
+                rails = glazing_rail_positions(raster[:, start+2:end-1], lo, hi)
+                if len(rails) != 3 or min(np.diff(rails)) < 2 or not lo <= rails[0] < rails[-1] <= hi:
+                    raise ValueError("Reviewed window lacks parallel glazing rails")
             item.update(source_class="measured_glazing", glazing_rail=True)
         if "clear_span" in entry:
             lo, hi = entry["clear_span"]
