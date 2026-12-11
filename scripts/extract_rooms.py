@@ -29,6 +29,15 @@ def fill_polygon(mask, polygon, value=255):
             cv2.fillPoly(mask, [polygon_to_int(hole)], 0)
 
 
+def fill_opening_mask(mask, openings):
+    # A window measured across separate parallel edge detections has one
+    # placement rectangle, but only the original strokes were segmented.
+    for opening in openings:
+        for contour in opening.get("barrier_contours", [opening.get("outer", [])]):
+            if len(contour) >= 3:
+                cv2.fillPoly(mask, [polygon_to_int(contour)], 255)
+
+
 def simplify_contour(contour):
     perimeter = cv2.arcLength(contour, True)
 
@@ -109,15 +118,7 @@ def main():
 
     opening_mask = np.zeros_like(barrier)
 
-    for opening in openings:
-        outer = opening.get("outer", [])
-
-        if len(outer) >= 3:
-            cv2.fillPoly(
-                opening_mask,
-                [polygon_to_int(outer)],
-                255
-            )
+    fill_opening_mask(opening_mask, openings)
 
     # Немного расширяем проём,
     # чтобы гарантированно соединить его со стеной.

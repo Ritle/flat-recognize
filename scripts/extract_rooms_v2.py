@@ -12,7 +12,7 @@ import numpy as np
 from classify_openings import classify_opening, opening_axis, structural_union
 from door_leaf_evidence import (diagonal_leaf_with_jambs, leaf_and_arc, leaf_candidates,
                                 perpendicular_leaf_and_arc, shallow_leaf_hint, wall_jamb_support)
-from extract_rooms import fill_polygon, polygon_to_int, simplify_contour
+from extract_rooms import fill_opening_mask, fill_polygon, polygon_to_int, simplify_contour
 from PIL import Image, ImageDraw
 from shapely.geometry import LineString, Point, Polygon
 
@@ -792,9 +792,7 @@ def exterior_gap_trial(barrier, walls, gray, rejected, thickness, wall_thickness
 
 def known_opening_barrier(walls, openings_to_seal):
     openings = np.zeros_like(walls)
-    for opening in openings_to_seal:
-        if len(opening.get("outer", [])) >= 3:
-            cv2.fillPoly(openings, [polygon_to_int(opening["outer"])], 255)
+    fill_opening_mask(openings, openings_to_seal)
     barrier = walls | cv2.dilate(openings, np.ones((5, 5), np.uint8))
     barrier = cv2.morphologyEx(barrier, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     return cv2.dilate(barrier, np.ones((3, 3), np.uint8))

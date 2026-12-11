@@ -3,12 +3,13 @@ import json
 import math
 import sys
 from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 import cv2
 import numpy as np
 from door_leaf_evidence import diagonal_leaf_with_jambs, leaf_and_arc, perpendicular_leaf_and_arc, wall_jamb_support
-from window_frame_evidence import glazing_rail_positions
+from window_frame_evidence import bounded_frame_bay, glazing_rail_positions
 from PIL import Image, ImageDraw
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
@@ -380,19 +381,55 @@ def measure_thin_frame(gray, lo, hi, bottom, top, vertical, *, continuous=False,
     return [lower, a, upper, b] if vertical else [a, lower, b, upper]
 
 
+def opposite_frame_edges(raster, bounds, other, vertical, walls):
+    """Measure one clear window bay when the model traces its two edges separately."""
+    (a, b, low, high), (c, d, low2, high2) = sorted((bounds, other), key=lambda box: box[2])
+    length = max(b - a, d - c)
+    if (not 0 < low2 - high <= 10 or min(b, d) - max(a, c) < .8 * length
+            or high2 - low > length / 3 or length < 24):
+        return None
+    lo, hi = round(min(a, c)), round(max(b, d))
+    middle = raster[:, math.ceil(lo + .1 * length):math.floor(hi - .1 * length)]
+    rails = glazing_rail_positions(middle, low, high2)
+    if (len(rails) != 3 or not low - 1 <= rails[0] <= high + 1
+            or not low2 - 1 <= rails[-1] <= high2 + 1):
+        return None
+    axis = (rails[0] + rails[-1]) / 2
+    margin = math.ceil(.15 * length)
+    bay = bounded_frame_bay(raster, (lo, axis), (hi, axis), rails[-1] - rails[0],
+                            ((lo - margin, axis), (hi + margin, axis)))
+    if bay is None:
+        return None
+    left, right = (point[0] for point in bay["clear_span"])
+    if max(abs(left - lo), abs(right - hi)) > 3:
+        return None
+    for pos in (left - 2, right + 2):
+        if not walls.covers(Point((axis, pos) if vertical else (pos, axis))):
+            return None
+    # A blank break in the ink can also be bright between the rails.
+    strip = raster[rails[0]:rails[-1] + 1, math.ceil(left):math.ceil(right)]
+    blank = np.ptp(strip, axis=0) < 25
+    if np.any(blank[:-2] & blank[1:-1] & blank[2:]):
+        return None
+    return [rails[0], left, rails[-1], right] if vertical else [left, rails[0], right, rails[-1]]
+
+
 def split_window_frames(windows, gray, walls):
     """Pair complementary partial detections only across a single continuous raster frame."""
-    starts, ends = [], []
+    starts, ends, edges = [], [], []
     for window in windows:
         classification = window["classification"]
         if (window.get("source_class") not in ("door", "window")
                 or classification["method"] != "jamb_leaf_and_arc" or classification["evidence"]):
             continue
         x0, y0, x1, y1, length, depth, orientation = opening_geometry(window)
-        if not 3 <= depth <= 10 or length < 2 * depth:
+        if not 1 <= depth <= 10 or length < 2 * depth:
             continue
         vertical = orientation == "vertical"
         bounds = (y0, y1, x0, x1) if vertical else (x0, x1, y0, y1)
+        edges.append((vertical, bounds, window))
+        if depth < 3:
+            continue
         left, right = wall_jamb_support(*opening_axis(window), walls)
         if left >= 2 and right < 2:
             starts.append((vertical, bounds, window))
@@ -400,6 +437,13 @@ def split_window_frames(windows, gray, walls):
             ends.append((vertical, bounds, window))
 
     matches = []
+    for (vertical, bounds, first), (other_vertical, other, second) in combinations(edges, 2):
+        if vertical != other_vertical:
+            continue
+        frame = opposite_frame_edges(gray.T if vertical else gray, bounds, other, vertical, walls)
+        if frame is not None:
+            parent, fragment = sorted((first, second), key=lambda w: (-w["length"], w["id"]))
+            matches.append((parent, fragment, frame, True))
     for vertical, (a, b, low, high), first in starts:
         for other_vertical, (c, d, low2, high2), second in ends:
             if (vertical != other_vertical or not a < c or not b < d
@@ -410,10 +454,9 @@ def split_window_frames(windows, gray, walls):
             frame = measure_thin_frame(gray, a, d, min(low, low2), max(high, high2),
                                        vertical, continuous=True)
             if frame is not None:
-                matches.append((first, second, frame))
-    uses = Counter(w["id"] for first, second, _ in matches for w in (first, second))
-    return [(first, second, frame) for first, second, frame in matches
-            if uses[first["id"]] == uses[second["id"]] == 1]
+                matches.append((first, second, frame, False))
+    uses = Counter(w["id"] for first, second, _, _ in matches for w in (first, second))
+    return [match for match in matches if uses[match[0]["id"]] == uses[match[1]["id"]] == 1]
 
 
 def narrow_irregular_window(opening, gray, walls):
@@ -553,7 +596,9 @@ def classify_openings(data, rgb):
         reclassified.add(door["id"])
     doors = [door for door in doors if door["id"] not in reclassified]
     absorbed = set()
-    for first, second, frame in split_window_frames(windows, gray, walls):
+    for first, second, frame, opposite_edges in split_window_frames(windows, gray, walls):
+        if opposite_edges:
+            first["barrier_contours"] = [first["outer"], second["outer"]]
         set_ruled_window_bounds(first, frame, measured_rails=True)
         first["classification"]["evidence"]["fragment_ids"] = [first["id"], second["id"]]
         second["classification"].update(method="merged_window_fragment", rejection={"parent_id": first["id"]})

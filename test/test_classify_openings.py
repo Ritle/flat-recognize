@@ -14,6 +14,7 @@ from classify_openings import (aligned_window_over_weak_door_arc, classify_openi
                                classify_openings, duplicate_window_edge_strips,
                                narrow_irregular_window, structural_union)
 from review_decisions import make_review_questions
+from extract_rooms_v2 import known_opening_barrier
 
 
 def fixture(arc=True, leaf=True):
@@ -37,6 +38,40 @@ def fixture(arc=True, leaf=True):
 
 
 class ClassifyOpeningsTests(unittest.TestCase):
+    def test_parallel_edge_masks_require_one_clear_bay_and_two_structural_jambs(self):
+        data, _ = fixture(leaf=False, arc=False)
+        gray = np.full((240, 240), 255, np.uint8)
+        gray[96:111, 40:101] = gray[96:111, 160:221] = 0
+        gray[[97, 105, 109], 101:160] = 30
+        data["openings"] = [
+            {"source_class": "door", "outer": [[105, 107], [155, 107], [155, 110], [105, 110]]},
+            {"source_class": "window", "outer": [[101, 96], [160, 96], [160, 99], [101, 99]]},
+        ]
+        for variant in ("horizontal", "vertical", "missing_wall", "missing_rail", "pier", "blank"):
+            with self.subTest(variant=variant):
+                source, pixels = copy.deepcopy(data), gray.copy()
+                if variant == "vertical":
+                    pixels = pixels.T
+                    for item in source["walls"] + source["openings"]:
+                        item["outer"] = [point[::-1] for point in item["outer"]]
+                elif variant == "missing_wall":
+                    source["walls"].pop()
+                elif variant == "missing_rail":
+                    pixels[105, 101:160] = 255
+                elif variant in ("pier", "blank"):
+                    pixels[96:111, 130:134] = 0 if variant == "pier" else 255
+                result = classify_openings(source, np.repeat(pixels[:, :, None], 3, axis=2))
+                if variant in ("horizontal", "vertical"):
+                    window, = result["windows"]
+                    expected = [97, 100.5, 109, 159.5] if variant == "vertical" else [100.5, 97, 159.5, 109]
+                    self.assertEqual(window["bbox"], expected)
+                    self.assertEqual(window["classification"]["evidence"]["fragment_ids"], [1, 0])
+                    walls = np.zeros(pixels.shape, np.uint8)
+                    np.testing.assert_array_equal(known_opening_barrier(walls, [window]),
+                                                  known_opening_barrier(walls, source["openings"]))
+                else:
+                    self.assertEqual(len(result["windows"]), 2)
+
     def test_truncated_window_requires_rails_up_to_the_supported_jamb(self):
         data, _ = fixture(leaf=False, arc=False)
         gray = np.full((240, 240), 255, np.uint8)
