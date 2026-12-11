@@ -1,6 +1,7 @@
 import argparse
 import copy
 import json
+import math
 import uuid
 from pathlib import Path
 
@@ -25,6 +26,15 @@ def scale_hole_shape(shape, sx, sy):
         })
 
     return result
+
+
+def centered_window_hole(shape):
+    """Return the template cut centered on its aperture and its width in cm."""
+    xs = [float(p["x"]) for p in shape]
+    if not xs or not all(map(math.isfinite, xs)) or min(xs) == max(xs):
+        raise ValueError("Invalid window template hole width")
+    lo, hi = min(xs), max(xs)
+    return [dict(p, x=x - (lo + hi) / 2) for p, x in zip(shape, xs)], (hi - lo) * 100
 
 
 def scale_sill_shape(shape, sx):
@@ -222,16 +232,17 @@ def main():
             )
         )
 
-        # Не даём окну стать слишком маленьким
-        # из-за шумов распознавания.
-        width_cm = max(
-            30.0,
-            width_cm
-        )
+        measured_cut = binding.get("geometry_source") == "measured_glazing"
+        hole_shape, reference_width = original_hole_shape, template_width
+        if measured_cut:
+            hole_shape, reference_width = centered_window_hole(original_hole_shape)
+        else:
+            # Legacy segmentation widths can be smaller than the window model.
+            width_cm = max(30.0, width_cm)
         if original_hole_shape and "fit_wall_length_cm" in binding:
-            limits = [float(point["x"]) * 100 / template_width for point in original_hole_shape]
+            limits = [float(point["x"]) * 100 / reference_width for point in hole_shape]
             fitted = fit_opening_to_wall(width_cm, position_percent, binding["fit_wall_length_cm"],
-                                         binding["fit_wall_thickness_cm"], 30, min(limits), max(limits))
+                                         binding["fit_wall_thickness_cm"], min(30, width_cm), min(limits), max(limits))
             if fitted:
                 if diagnostic_windows is not None:
                     diagnostic_windows[index - 1].update(initial_width_cm=width_cm,
@@ -239,6 +250,8 @@ def main():
                                                           width_cm=fitted[0], position_percent=fitted[1])
                 width_cm, position_percent = fitted
 
+        sx = width_cm / reference_width
+        model_width_cm = template_width * sx if measured_cut else width_cm
         window = copy.deepcopy(
             template
         )
@@ -271,7 +284,7 @@ def main():
         # ----------------------------------------------
 
         window["size"] = {
-            "x": round(width_cm, 3),
+            "x": round(model_width_cm, 3),
             "y": round(window_height, 3),
         }
 
@@ -308,11 +321,6 @@ def main():
         # чтобы сохранить формат приложения.
         # ----------------------------------------------
 
-        sx = (
-            width_cm /
-            template_width
-        )
-
         sy = (
             window_height /
             template_height
@@ -321,7 +329,7 @@ def main():
         if original_hole_shape:
             wall["holeShape"] = (
                 scale_hole_shape(
-                    original_hole_shape,
+                    hole_shape,
                     sx,
                     sy
                 )
@@ -391,7 +399,7 @@ def main():
 
         window["scale"] = {
             "x": round(
-                width_cm /
+                model_width_cm /
                 model_width,
                 8
             ),

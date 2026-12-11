@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import polygonize, unary_union
 
 from add_openings import build_hole_shape, find_door_template
-from add_windows import find_window_template, scale_hole_shape, scale_sill_shape
+from add_windows import centered_window_hole, find_window_template, scale_hole_shape, scale_sill_shape
 from graph_export_geometry import carrier_geometry, merge_straight_chains, regularize_opening_carriers
 from graph_boundary_evidence import audit_room_boundaries
 from graph_topology import unresolved_gap_items
@@ -70,14 +70,10 @@ def opening_element(template, kind, segment, position, width):
                 item.pop(key, None)
             return item
     else:
-        original = template["wall"]["holeShape"]
-        lo, hi = min(p["x"] for p in original), max(p["x"] for p in original)
-        if not finite(lo) or not finite(hi) or hi <= lo:
-            raise ValueError("Invalid window template hole width")
         # clear_span measures the hole, not the model body. Preserve the
         # template's installation allowance inside that measured aperture.
-        sx = width / ((hi - lo) * 100)
-        centered = [dict(p, x=p["x"] - (lo + hi) / 2) for p in original]
+        centered, template_cut_width = centered_window_hole(template["wall"]["holeShape"])
+        sx = width / template_cut_width
         wall["holeShape"] = scale_hole_shape(centered, sx, 1)
         item["size"]["x"] = round(old_width * sx, 4)
         if template.get("sill", {}).get("shape"):

@@ -5,10 +5,13 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from add_openings import (binding_rejection_reasons, choose_segment_binding,
-                          door_width_cm, fit_opening_to_wall, opening_export_geometry)
+                          build_hole_shape, door_width_cm, fit_opening_to_wall, opening_export_geometry)
+from add_windows import main as add_windows
+from audit_project_opening_holes import audit_project_opening_holes
 from test.test_validate_recognition import fixture
 from validate_recognition import validate_recognition
 
@@ -104,6 +107,31 @@ class OpeningBindingSelectionTests(unittest.TestCase):
     def test_door_minimum_width_is_used_for_selection_and_export(self):
         self.assertEqual(door_width_cm(20), 40)
         self.assertAlmostEqual(door_width_cm(80), 89.6)
+
+    def test_adjacent_measured_door_and_window_share_the_jamb(self):
+        _, project, _ = fixture()
+        door, _ = project["levels"][0]["elements"]
+        opening = {"source_class": "measured_swing", "length": 60,
+                   "raster_swing": {"hinge": [0, 0], "tip": [0, 54]}}
+        width = door_width_cm(60, opening)
+        door["wall"].update(position=30, holeShape=build_hole_shape(width, 200))
+        project["levels"][0]["elements"] = [door]
+        frame = {"source_class": "measured_glazing", "bbox": [60, -3, 83, 3]}
+        binding = {"wall_uuid": "s0", "position_percent": 71.5, "width_cm": 23,
+                   "geometry_source": opening_export_geometry(frame)["source"]}
+        template = Path(__file__).with_name("template_window.json")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "doors.json").write_text(json.dumps(project), encoding="utf-8")
+            (root / "windows.json").write_text(json.dumps({"windows": [binding]}), encoding="utf-8")
+            output = root / "final.json"
+            with patch.object(sys, "argv", ["add_windows", str(root / "doors.json"),
+                    str(root / "windows.json"), str(template), "--output", str(output)]):
+                add_windows()
+            result = audit_project_opening_holes(json.loads(output.read_text(encoding="utf-8")))
+        self.assertEqual(result["issues"], [])
+        self.assertEqual([(round(row["hole_start_cm"], 3), round(row["hole_end_cm"], 3))
+                          for row in result["openings"]], [(0, 60), (60, 83)])
 
     def test_nearby_full_span_beats_closer_short_segment(self):
         segments = [segment("short", 0, 0, 70, 0),

@@ -97,12 +97,16 @@ def opening_export_geometry(opening, door=False):
                 "length_px": get_opening_length_px(opening),
                 "source": "segmentation"}
     if door:
+        if opening.get("source_class") == "measured_swing":
+            return dict(fallback, source="measured_jambs")
         if opening.get("source_class") == "surveyed_door" and "clear_span" in opening:
             lo, hi = opening["clear_span"]
             center = list(fallback["center"])
             center[int(fallback["orientation"] == "vertical")] = (lo + hi) / 2
             return dict(fallback, center=center, length_px=hi-lo, source="reviewed_clear_span")
         return fallback
+    if opening.get("source_class") == "measured_glazing":
+        return dict(fallback, source="measured_glazing")
     recovery = opening.get("recovery") or {}
     if (not isinstance(recovery, dict)
             or recovery.get("method") != "topology_recovered_thick_window"):
@@ -232,11 +236,9 @@ def binding_rejection_reasons(binding, required_width):
 
 
 def door_width_cm(recognized_width, opening=None):
-    if opening and opening.get("source_class") == "measured_swing":
-        swing = opening["raster_swing"]
-        radius = math.dist(swing["hinge"], swing["tip"])
-        return float(recognized_width) * min(1., radius / opening["length"])
-    if opening and opening.get("source_class") in ("outlined_wall_frame", "surveyed_door"):
+    # These detectors measure the span between jambs. The swing confirms
+    # the door type, but the shorter moving leaf does not size its wall cut.
+    if opening and opening.get("source_class") in ("measured_swing", "outlined_wall_frame", "surveyed_door"):
         return float(recognized_width)
     if opening and opening.get("source_class") == "unmarked_interior_gap" and opening.get("classification", {}).get("user_confirmed"):
         # The two measured jambs already define the clear span.
@@ -842,6 +844,8 @@ def main():
 
         segment = binding["segment"]
 
+        # Keep subpixel precision at a jamb shared with an adjoining door.
+        measured_glazing = binding["geometry_source"] == "measured_glazing"
         window_bindings.append({
             **({"fit_wall_length_cm": binding["length_cm"], "fit_wall_thickness_cm": segment["thickness"]}
                if binding["fit_to_wall"] else {}),
@@ -868,13 +872,13 @@ def main():
             "position_percent":
                 round(
                     binding["position"],
-                    3
+                    6 if measured_glazing else 3
                 ),
 
             "width_cm":
                 round(
                     binding["width_cm"],
-                    2
+                    4 if measured_glazing else 2
                 ),
 
             "distance_to_wall_cm":
