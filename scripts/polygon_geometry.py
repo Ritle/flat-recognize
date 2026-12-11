@@ -13,7 +13,7 @@ from shapely import contains_xy, set_precision
 from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, polygonize, unary_union
-from wall_band_measurement import flanking_wall_band, sample_straight_wall_band
+from wall_band_measurement import color_wall_widths, flanking_wall_band, sample_straight_wall_band
 
 
 class UnsupportedRoomGeometry(ValueError):
@@ -1048,6 +1048,7 @@ def build_polygon_project(source, template, scale=1, thickness=20, height=270,
     color_layout = source.get("meta", {}).get("outlined_wall_layout") or {}
     measure_bands = measured is not None and color_layout.get("colored_symbols")
     measured_bands = []
+    supported_edges = []
 
     def add_segment(start, end, width):
         segment = copy.deepcopy(segment_template)
@@ -1094,13 +1095,16 @@ def build_polygon_project(source, template, scale=1, thickness=20, height=270,
             continue
         if edge.intersection(narrow_unknown).length > 1e-4:
             matched_closure_edges += 1
-        band = (sample_straight_wall_band(structural_support, edge, thickness / scale, centered=True)
-                if measure_bands else None)
-        width = round(band["median_width_px"] * scale, 4) if band else thickness
+        supported_edges.append((start, end, edge))
+
+    bands = color_wall_widths(supported_edges, structural_support, walls, raster_gray,
+                              color_layout.get("fill_level"), thickness / scale) if measure_bands else {}
+    for start, end, edge in supported_edges:
+        band = bands.get(frozenset((start, end)))
+        width = round(band[0] * scale, 4) if band else thickness
         uid = add_segment(start, end, width)
         if band:
-            measured_bands.append(dict(wall_uuid=uid, width_px=band["median_width_px"],
-                                       thickness_cm=width))
+            measured_bands.append(dict(wall_uuid=uid, width_px=band[0], method=band[1], thickness_cm=width))
 
     areas = []
     for index, shape in enumerate(shapes):

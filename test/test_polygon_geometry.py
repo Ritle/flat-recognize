@@ -33,6 +33,7 @@ from polygon_geometry import (
 )
 from recover_windows_topology_v2 import measured_window_axis
 from validate_recognition import validate_recognition
+from wall_band_measurement import color_wall_widths
 
 
 def source(shapes):
@@ -50,6 +51,43 @@ def template():
 
 
 class PolygonGeometryTest(unittest.TestCase):
+    def test_short_collinear_join_requires_solid_footprint(self):
+        long = ((0, 0), (100, 0))
+        stub = ((100, 0), (108, 0))
+        branch = ((100, 0), (100, 60))
+        edges = [(a, b, LineString([a, b])) for a, b in (long, stub, branch)]
+        walls = box(0, -10, 108, 10).union(box(96, 0, 104, 60))
+        key = frozenset(stub)
+        self.assertEqual(color_wall_widths(edges, walls, walls, None, None, 20)[key],
+                         (20, "collinear_junction"))
+        walls = walls.difference(box(104, -10, 109, 10))
+        self.assertNotIn(key, color_wall_widths(edges, walls, walls, None, None, 20))
+
+    def test_transition_requires_matching_outer_faces(self):
+        for offset, expected in ((10, True), (14, False)):
+            a, b = (20, 100), (20 + offset, 100)
+            walls = box(0, 0, 40, 100).union(box(b[0]-10, 100, b[0]+10, 240))
+            edges = [(p, q, LineString([p, q])) for p, q in
+                     ((b, a), ((20, 0), a), (b, (b[0], 240)))]
+            band = color_wall_widths(edges, walls, walls, None, None, 20).get(frozenset((a, b)))
+            self.assertEqual(band, (20, "wall_thickness_transition") if expected else None)
+
+    def test_wall_between_corners_requires_both_fill_faces_and_structural_support(self):
+        a, b = (40, 80), (100, 80)
+        edges = [(p, q, LineString([p, q])) for p, q in
+                 ((b, a), (a, (40, 0)), ((100, 180), b))]
+        walls = unary_union([box(20, 0, 60, 80), box(40, 64, 100, 96), box(80, 80, 120, 180)])
+        gray = np.full((181, 121), 255, np.uint8)
+        gray[:81, 20:61] = gray[64:97, 40:101] = gray[80:, 80:] = 150
+        gray[73, 62:78] = 0  # Dimension stroke through the wall fill.
+        key = frozenset((a, b))
+        self.assertEqual(color_wall_widths(edges, walls, walls, gray, 150, 20)[key],
+                         (32, "exposed_fill_faces"))
+        missing = walls.difference(box(61, 64, 79, 78))
+        self.assertNotIn(key, color_wall_widths(edges, missing, missing, gray, 150, 20))
+        gray[54:64, 61:79] = 150
+        self.assertNotIn(key, color_wall_widths(edges, walls, walls, gray, 150, 20))
+
     def test_measured_color_axes_export_stable_wall_widths(self):
         data = source([box(26, 26, 114, 114)])
         data["meta"] = {"outlined_wall_layout": {"colored_symbols": True}}
